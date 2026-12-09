@@ -1,6 +1,6 @@
 --[[
     NEXUS | CONTROL SUITE
-    Version: 3.0.0
+    Version: 4.0.0
     Platform: Roblox / Delta Executor / Android-first
     Author: NEXUS Project
 
@@ -24,7 +24,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "3.0.0"
+local VERSION = "4.0.0"
 local APP_NAME = "NEXUS"
 local CONFIG_FOLDER = "NEXUS"
 local CONFIG_FILE = CONFIG_FOLDER .. "/settings.json"
@@ -97,6 +97,56 @@ local function disconnectAll()
     table.clear(Connections)
 end
 
+Runtime.bindPointerDrag = function(target, onBegin, onMove, onEnd, allowInput)
+    local activeInput = nil
+    local startPosition = nil
+    local lastPosition = nil
+    local function isMatchingMove(input)
+        if not activeInput then return false end
+        if activeInput.UserInputType == Enum.UserInputType.Touch then
+            return input == activeInput
+        end
+        return input.UserInputType == Enum.UserInputType.MouseMovement
+            and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    end
+    track(target.InputBegan:Connect(function(input)
+        local inputType = input.UserInputType
+        if inputType ~= Enum.UserInputType.Touch and inputType ~= Enum.UserInputType.MouseButton1 then
+            return
+        end
+        if activeInput then return end
+        if allowInput and not allowInput(input) then return end
+        activeInput = input
+        startPosition = Vector2.new(input.Position.X, input.Position.Y)
+        lastPosition = startPosition
+        if onBegin then onBegin(startPosition, input) end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if not isMatchingMove(input) then return end
+        lastPosition = Vector2.new(input.Position.X, input.Position.Y)
+        if onMove then onMove(lastPosition, lastPosition - startPosition, input) end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if not activeInput then return end
+        local matchesEnd = (activeInput.UserInputType == Enum.UserInputType.Touch and input == activeInput)
+            or (activeInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseButton1)
+        if not matchesEnd then return end
+        local origin = activeInput
+        local finishPosition
+        if activeInput.UserInputType == Enum.UserInputType.MouseButton1 then
+            finishPosition = lastPosition or startPosition
+        else
+            finishPosition = Vector2.new(input.Position.X, input.Position.Y)
+        end
+        local delta = finishPosition - startPosition
+        local moved = delta.Magnitude >= 6
+        activeInput = nil
+        startPosition = nil
+        lastPosition = nil
+        if onEnd then onEnd(finishPosition, delta, origin, moved) end
+    end))
+end
+
 local function getAccent()
     local c = Config.accent or DEFAULTS.accent
     return Color3.fromRGB(
@@ -117,6 +167,7 @@ local function notify(title, message, duration)
     toast.Size = UDim2.fromOffset(245, 68)
     toast.BackgroundColor3 = COLORS.panel2
     toast.BorderSizePixel = 0
+    toast.ZIndex = 130
     toast.Parent = gui
     Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 10)
     local bar = Instance.new("Frame")
@@ -124,6 +175,7 @@ local function notify(title, message, duration)
     bar.Position = UDim2.fromOffset(0, 9)
     bar.BackgroundColor3 = getAccent()
     bar.BorderSizePixel = 0
+    bar.ZIndex = 131
     bar.Parent = toast
     Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
     local titleLabel = Instance.new("TextLabel")
@@ -135,6 +187,7 @@ local function notify(title, message, duration)
     titleLabel.TextSize = 12
     titleLabel.TextColor3 = COLORS.text
     titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.ZIndex = 132
     titleLabel.Parent = toast
     local body = Instance.new("TextLabel")
     body.BackgroundTransparency = 1
@@ -146,6 +199,7 @@ local function notify(title, message, duration)
     body.TextWrapped = true
     body.TextColor3 = COLORS.muted
     body.TextXAlignment = Enum.TextXAlignment.Left
+    body.ZIndex = 132
     body.Parent = toast
     task.delay(duration or 2.8, function()
         if toast and toast.Parent then
@@ -211,11 +265,70 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
 
+Runtime.windowZCounter = 70
+Runtime.raiseUiWindow = function(targetRoot)
+    if not targetRoot or not targetRoot.Parent then return end
+    if Runtime.windowZCounter >= 120 then
+        local roots = {}
+        for _, child in ipairs(ScreenGui:GetChildren()) do
+            if child:IsA("GuiObject") then
+                local name = child.Name
+                if string.sub(name, 1, 12) == "NexusWindow_" or string.sub(name, 1, 14) == "NEXUS3_Window_" then
+                    table.insert(roots, child)
+                end
+            end
+        end
+        table.sort(roots, function(a, b) return a.ZIndex < b.ZIndex end)
+        local base = 70
+        for _, root in ipairs(roots) do
+            base += 1
+            root.ZIndex = base
+            for _, descendant in ipairs(root:GetDescendants()) do
+                if descendant:IsA("GuiObject") then
+                    local depth = 1
+                    local ancestor = descendant.Parent
+                    while ancestor and ancestor ~= root do
+                        if ancestor:IsA("GuiObject") then depth += 1 end
+                        ancestor = ancestor.Parent
+                    end
+                    descendant.ZIndex = base + depth
+                end
+            end
+        end
+        Runtime.windowZCounter = base
+    end
+    Runtime.windowZCounter = math.max(Runtime.windowZCounter or 70, targetRoot.ZIndex) + 1
+    local base = Runtime.windowZCounter
+    targetRoot.ZIndex = base
+    for _, descendant in ipairs(targetRoot:GetDescendants()) do
+        if descendant:IsA("GuiObject") then
+            local depth = 1
+            local ancestor = descendant.Parent
+            while ancestor and ancestor ~= targetRoot do
+                if ancestor:IsA("GuiObject") then depth += 1 end
+                ancestor = ancestor.Parent
+            end
+            descendant.ZIndex = base + depth
+        end
+    end
+end
+
 local function create(className, properties, parent)
     local object = Instance.new(className)
     local suppliedProperties = properties or {}
     for key, value in pairs(suppliedProperties) do
         object[key] = value
+    end
+    if object:IsA("GuiObject") then
+        if typeof(suppliedProperties.BackgroundColor3) == "Color3" and suppliedProperties.BackgroundColor3 == getAccent() then
+            object:SetAttribute("NEXUSAccentBackground", true)
+        end
+        if typeof(suppliedProperties.TextColor3) == "Color3" and suppliedProperties.TextColor3 == getAccent() then
+            object:SetAttribute("NEXUSAccentText", true)
+        end
+        if typeof(suppliedProperties.ScrollBarImageColor3) == "Color3" and suppliedProperties.ScrollBarImageColor3 == getAccent() then
+            object:SetAttribute("NEXUSAccentScrollbar", true)
+        end
     end
     if parent and parent:IsA("GuiObject") and object:IsA("GuiObject") and suppliedProperties.ZIndex == nil then
         object.ZIndex = parent.ZIndex + 1
@@ -247,6 +360,109 @@ local function label(parent, text, size, color, font)
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
     }, parent)
+end
+
+do
+    local TweenService = game:GetService("TweenService")
+    local overlay = create("Frame", {
+        Name = "NEXUSLoadingOverlay",
+        BackgroundColor3 = Color3.fromRGB(5, 6, 9),
+        BackgroundTransparency = 0.18,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        Active = true,
+        ZIndex = 200,
+    }, ScreenGui)
+    local panel = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(320, 194),
+        BackgroundColor3 = COLORS.panel,
+        BorderSizePixel = 0,
+        ZIndex = 201,
+    }, overlay)
+    corner(panel, 16)
+    local logo = create("Frame", {
+        Position = UDim2.fromOffset(19, 18),
+        Size = UDim2.fromOffset(42, 42),
+        BackgroundColor3 = getAccent(),
+        BorderSizePixel = 0,
+        ZIndex = 202,
+    }, panel)
+    corner(logo, 12)
+    local logoText = label(logo, "N", 21, Color3.fromRGB(255, 255, 255), Enum.Font.GothamBlack)
+    logoText.Size = UDim2.fromScale(1, 1)
+    logoText.TextXAlignment = Enum.TextXAlignment.Center
+    logoText.ZIndex = 203
+    local titleText = label(panel, "NEXUS", 18, COLORS.text, Enum.Font.GothamBold)
+    titleText.Position = UDim2.fromOffset(72, 18)
+    titleText.Size = UDim2.new(1, -91, 0, 24)
+    titleText.ZIndex = 202
+    local subtitleText = label(panel, "CONTROL SUITE  /  MOBILE EDITION", 8, COLORS.muted, Enum.Font.GothamMedium)
+    subtitleText.Position = UDim2.fromOffset(73, 43)
+    subtitleText.Size = UDim2.new(1, -92, 0, 16)
+    subtitleText.ZIndex = 202
+    local statusText = label(panel, "Preparando interfaz...", 10, COLORS.muted, Enum.Font.GothamMedium)
+    statusText.Position = UDim2.fromOffset(20, 91)
+    statusText.Size = UDim2.new(1, -82, 0, 20)
+    statusText.ZIndex = 202
+    local percentText = label(panel, "08%", 10, getAccent(), Enum.Font.GothamSemibold)
+    percentText.AnchorPoint = Vector2.new(1, 0)
+    percentText.Position = UDim2.new(1, -20, 0, 91)
+    percentText.Size = UDim2.fromOffset(45, 20)
+    percentText.TextXAlignment = Enum.TextXAlignment.Right
+    percentText.ZIndex = 202
+    local progressBack = create("Frame", {
+        Position = UDim2.fromOffset(20, 119),
+        Size = UDim2.new(1, -40, 0, 7),
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        ZIndex = 202,
+    }, panel)
+    corner(progressBack, 5)
+    local progressFill = create("Frame", {
+        Size = UDim2.new(0.08, 0, 1, 0),
+        BackgroundColor3 = getAccent(),
+        BorderSizePixel = 0,
+        ZIndex = 203,
+    }, progressBack)
+    corner(progressFill, 5)
+    local footerText = label(panel, "LOCAL INITIALIZATION  •  SECURE UI", 8, COLORS.muted, Enum.Font.GothamMedium)
+    footerText.Position = UDim2.fromOffset(20, 146)
+    footerText.Size = UDim2.new(1, -40, 0, 18)
+    footerText.ZIndex = 202
+    Runtime.loadingOverlay = overlay
+    Runtime.setLoadingProgress = function(value, message)
+        if not overlay.Parent then return end
+        local progress = math.clamp(tonumber(value) or 0, 0, 1)
+        statusText.Text = message or statusText.Text
+        percentText.Text = string.format("%02d%%", math.floor(progress * 100 + 0.5))
+        TweenService:Create(progressFill, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Size = UDim2.new(progress, 0, 1, 0),
+        }):Play()
+    end
+    Runtime.finishLoading = function()
+        Runtime.setLoadingProgress(1, "Todo listo. Bienvenido.")
+        task.delay(0.62, function()
+            if not overlay.Parent then return end
+            for _, object in ipairs(overlay:GetDescendants()) do
+                if object:IsA("TextLabel") or object:IsA("TextButton") then
+                    TweenService:Create(object, TweenInfo.new(0.3), {TextTransparency = 1}):Play()
+                elseif object:IsA("GuiObject") then
+                    TweenService:Create(object, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+                end
+            end
+            TweenService:Create(overlay, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+            task.delay(0.34, function()
+                if overlay.Parent then overlay:Destroy() end
+                Runtime.loadingOverlay = nil
+            end)
+        end)
+    end
+    task.delay(20, function()
+        if overlay.Parent then overlay:Destroy() end
+    end)
+    task.wait(0.12)
 end
 
 local function button(parent, text, callback, height)
@@ -334,6 +550,29 @@ Brand.Size = UDim2.fromOffset(100, 21)
 local SubBrand = label(Header, "CONTROL SUITE  /  " .. VERSION, 9, COLORS.muted, Enum.Font.GothamMedium)
 SubBrand.Position = UDim2.fromOffset(19, 29)
 SubBrand.Size = UDim2.fromOffset(190, 15)
+local HeaderDragArea = create("TextButton", {
+    Name = "HeaderDragArea",
+    AutoButtonColor = false,
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Position = UDim2.fromOffset(0, 0),
+    Size = UDim2.new(1, -130, 1, 0),
+    Text = "",
+    ZIndex = Header.ZIndex + 1,
+}, Header)
+local MainResizeToggle = create("TextButton", {
+    Name = "MainResizeToggle",
+    AutoButtonColor = false,
+    BackgroundColor3 = COLORS.panel2,
+    BorderSizePixel = 0,
+    Position = UDim2.new(1, -120, 0, 11),
+    Size = UDim2.fromOffset(30, 30),
+    Text = "↗",
+    TextColor3 = getAccent(),
+    TextSize = 12,
+    Font = Enum.Font.GothamBold,
+}, Header)
+corner(MainResizeToggle, 8)
 local Minimize = create("TextButton", {
     AutoButtonColor = false,
     BackgroundColor3 = COLORS.panel2,
@@ -386,6 +625,22 @@ local Content = create("Frame", {
     Size = UDim2.new(1, -176, 1, -78),
 }, Main)
 corner(Content, 10)
+local MainResizeGrip = create("TextButton", {
+    Name = "MainResizeGrip",
+    AutoButtonColor = false,
+    AnchorPoint = Vector2.new(1, 1),
+    Position = UDim2.new(1, -7, 1, -7),
+    Size = UDim2.fromOffset(22, 22),
+    BackgroundColor3 = COLORS.panel3,
+    BorderSizePixel = 0,
+    Text = "◢",
+    TextColor3 = getAccent(),
+    TextSize = 11,
+    Font = Enum.Font.GothamBold,
+    Visible = false,
+    ZIndex = 40,
+}, Main)
+corner(MainResizeGrip, 6)
 
 local PageHolder = create("Frame", {
     BackgroundTransparency = 1,
@@ -440,7 +695,7 @@ local function makeTab(name, iconText)
         end
         for tabName, tab in pairs(TabButtons) do
             tab.BackgroundColor3 = tabName == name and COLORS.panel3 or COLORS.panel
-            tab.TextColor3 = tabName == name and COLORS.text or COLORS.muted
+            tab.TextColor3 = tabName == name and getAccent() or COLORS.muted
         end
     end))
 end
@@ -590,18 +845,11 @@ local function addSlider(parent, title, minValue, maxValue, initial, callback, s
         valueLabel.Text = tostring(value) .. (suffix or "")
         if callback then callback(value) end
     end
-    track(hit.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            setFromX(input.Position.X)
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
-                setFromX(input.Position.X)
-            end
-        end
-    end))
+    Runtime.bindPointerDrag(hit, function(position)
+        setFromX(position.X)
+    end, function(position)
+        setFromX(position.X)
+    end)
     return {Get = function() return value end, Set = function(v) setFromX(trackFrame.AbsolutePosition.X + ((v-minValue)/(maxValue-minValue))*trackFrame.AbsoluteSize.X) end}
 end
 
@@ -738,25 +986,37 @@ corner(colorPopup, 10)
 padding(colorPopup, 10, 10, 9, 9)
 local colorTitle = label(colorPopup, "COLOR PICKER", 10, COLORS.text, Enum.Font.GothamSemibold)
 colorTitle.Size = UDim2.new(1, 0, 0, 17)
-local hue = 0.72
-local saturation = 0.45
-local brightness = 0.82
+local hue, saturation, brightness = getAccent():ToHSV()
+local colorSliderFills = {}
 local function updateTheme()
     local color = Color3.fromHSV(hue, saturation, brightness)
     Config.accent = {
-        math.floor(color.R * 255),
-        math.floor(color.G * 255),
-        math.floor(color.B * 255),
+        math.floor(color.R * 255 + 0.5),
+        math.floor(color.G * 255 + 0.5),
+        math.floor(color.B * 255 + 0.5),
     }
     themePreview.BackgroundColor3 = color
     Crosshair.BackgroundColor3 = color
-    for _, tab in pairs(TabButtons) do
-        if tab.Text:find(Runtime.activeTab, 1, true) then
-            tab.BackgroundColor3 = COLORS.panel3
+    for _, object in ipairs(ScreenGui:GetDescendants()) do
+        if object:GetAttribute("NEXUSAccentBackground") and object:IsA("GuiObject") then
+            object.BackgroundColor3 = color
+        end
+        if object:GetAttribute("NEXUSAccentText") and object:IsA("GuiObject") then
+            object.TextColor3 = color
+        end
+        if object:IsA("ScrollingFrame") then
+            object.ScrollBarImageColor3 = color
         end
     end
-    for _, page in pairs(Pages) do
-        page.ScrollBarImageColor3 = color
+    if colorSliderFills.HUE then colorSliderFills.HUE.Size = UDim2.new(hue, 0, 1, 0) end
+    if colorSliderFills.SATURATION then colorSliderFills.SATURATION.Size = UDim2.new(saturation, 0, 1, 0) end
+    if colorSliderFills.BRIGHTNESS then colorSliderFills.BRIGHTNESS.Size = UDim2.new(brightness, 0, 1, 0) end
+    for tabName, tab in pairs(TabButtons) do
+        tab.BackgroundColor3 = tabName == Runtime.activeTab and COLORS.panel3 or COLORS.panel
+        tab.TextColor3 = tabName == Runtime.activeTab and color or COLORS.muted
+    end
+    if Runtime.applyExtendedTheme then
+        pcall(Runtime.applyExtendedTheme)
     end
 end
 local function colorSlider(parent, text, y, initial, callback)
@@ -787,22 +1047,16 @@ local function colorSlider(parent, text, y, initial, callback)
         fill.Size = UDim2.new(ratio, 0, 1, 0)
         callback(ratio)
     end
-    track(hit.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            set(input.Position.X)
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch and input.UserInputState == Enum.UserInputState.Change then
-            if UserInputService.TouchEnabled then set(input.Position.X) end
-        elseif input.UserInputType == Enum.UserInputType.MouseMovement and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
-            set(input.Position.X)
-        end
-    end))
+    Runtime.bindPointerDrag(hit, function(position)
+        set(position.X)
+    end, function(position)
+        set(position.X)
+    end)
+    return fill
 end
-colorSlider(colorPopup, "HUE", 29, hue, function(v) hue = v; updateTheme() end)
-colorSlider(colorPopup, "SATURATION", 68, saturation, function(v) saturation = v; updateTheme() end)
-colorSlider(colorPopup, "BRIGHTNESS", 107, brightness, function(v) brightness = v; updateTheme() end)
+colorSliderFills.HUE = colorSlider(colorPopup, "HUE", 29, hue, function(v) hue = v; updateTheme() end)
+colorSliderFills.SATURATION = colorSlider(colorPopup, "SATURATION", 68, saturation, function(v) saturation = v; updateTheme() end)
+colorSliderFills.BRIGHTNESS = colorSlider(colorPopup, "BRIGHTNESS", 107, brightness, function(v) brightness = v; updateTheme() end)
 local pickerButton = button(themeCard, "Open color controls", function()
     colorPopup.Visible = not colorPopup.Visible
     Runtime.colorPickerOpen = colorPopup.Visible
@@ -908,70 +1162,164 @@ local function selectTab(name)
 end
 selectTab("Overview")
 
--- DRAG SUPPORT: header is the drag handle; touch and mouse supported.
-do
-    local dragging = false
-    local dragStart
-    local startPosition
-    track(Header.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPosition = Main.Position
-            local ended
-            ended = input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                    if ended then ended:Disconnect() end
-                end
-            end)
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            Main.Position = UDim2.new(
-                startPosition.X.Scale, startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
-            )
-        end
-    end))
-end
+-- Main window drag, minimized status pill and explicit close confirmation.
+Runtime.bindPointerDrag(HeaderDragArea, function()
+    Runtime.mainDragCenter = Main.AbsolutePosition + Main.AbsoluteSize / 2
+end, function(position, delta)
+    local camera = workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+    local center = Runtime.mainDragCenter + delta
+    center = Vector2.new(
+        math.clamp(center.X, 18, math.max(18, viewport.X - 18)),
+        math.clamp(center.Y, 18, math.max(18, viewport.Y - 18))
+    )
+    Main.Position = UDim2.fromOffset(center.X, center.Y)
+end)
 
 local RestoreButton = create("TextButton", {
     Name = "NexusRestore",
     AnchorPoint = Vector2.new(1, 1),
     Position = UDim2.new(1, -18, 1, -90),
-    Size = UDim2.fromOffset(52, 44),
+    Size = UDim2.fromOffset(176, 44),
     BackgroundColor3 = COLORS.panel2,
     BorderSizePixel = 0,
-    Text = "N",
+    Text = "N   -- FPS   ·   -- ms",
     TextColor3 = getAccent(),
-    TextSize = 17,
+    TextSize = 10,
     Font = Enum.Font.GothamBold,
     Visible = false,
-    ZIndex = 30,
+    ZIndex = 180,
 }, ScreenGui)
 corner(RestoreButton, 12)
-track(RestoreButton.MouseButton1Click:Connect(function()
-    Runtime.minimized = false
-    Main.Visible = true
-    RestoreButton.Visible = false
+Runtime.setMinimized = function(minimized)
+    Runtime.minimized = minimized == true
+    Main.Visible = not Runtime.minimized
+    RestoreButton.Visible = Runtime.minimized
+end
+Runtime.setMainResizeEnabled = function(enabled)
+    Runtime.mainResizeEnabled = enabled == true
+    MainResizeGrip.Visible = Runtime.mainResizeEnabled
+    MainResizeToggle.Text = Runtime.mainResizeEnabled and "✓" or "↗"
+    MainResizeToggle.TextColor3 = Runtime.mainResizeEnabled and getAccent() or COLORS.muted
+end
+Runtime.setMainResizeEnabled(false)
+track(MainResizeToggle.MouseButton1Click:Connect(function()
+    Runtime.setMainResizeEnabled(not Runtime.mainResizeEnabled)
+    notify("NEXUS", Runtime.mainResizeEnabled and "Redimensionamiento principal activado." or "Redimensionamiento bloqueado.", 2)
 end))
+Runtime.bindPointerDrag(MainResizeGrip, function()
+    Runtime.mainResizeStartSize = Main.Size
+    Runtime.mainResizeStartScale = math.max(0.1, Scale.Scale)
+    Runtime.mainResizeStartCenter = Main.AbsolutePosition + Main.AbsoluteSize / 2
+end, function(_, delta)
+    if not Runtime.mainResizeEnabled then return end
+    local camera = workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+    local scale = Runtime.mainResizeStartScale
+    local maxWidth = math.max(360, math.min(760, viewport.X / scale - 24))
+    local maxHeight = math.max(260, math.min(560, viewport.Y / scale - 24))
+    local width = math.clamp(Runtime.mainResizeStartSize.X.Offset + delta.X / scale, 360, maxWidth)
+    local height = math.clamp(Runtime.mainResizeStartSize.Y.Offset + delta.Y / scale, 260, maxHeight)
+    Main.Size = UDim2.fromOffset(width, height)
+    local actualSize = Main.AbsoluteSize
+    local center = Runtime.mainResizeStartCenter
+    center = Vector2.new(
+        math.clamp(center.X, math.min(actualSize.X / 2, viewport.X / 2), math.max(actualSize.X / 2, viewport.X / 2)),
+        math.clamp(center.Y, math.min(actualSize.Y / 2, viewport.Y / 2), math.max(actualSize.Y / 2, viewport.Y / 2))
+    )
+    Main.Position = UDim2.fromOffset(center.X, center.Y)
+end, function()
+    Runtime.mainResizeStartSize = nil
+end, function() return Runtime.mainResizeEnabled end)
+Runtime.bindPointerDrag(RestoreButton, function()
+    Runtime.restoreStartPosition = RestoreButton.Position
+end, function(position, delta)
+    local camera = workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+    local size = RestoreButton.AbsoluteSize
+    local x = math.clamp(Runtime.restoreStartPosition.X.Offset + delta.X, size.X - viewport.X + 8, -8)
+    local y = math.clamp(Runtime.restoreStartPosition.Y.Offset + delta.Y, size.Y - viewport.Y + 8, -8)
+    RestoreButton.Position = UDim2.new(1, x, 1, y)
+end, function(_, _, _, moved)
+    if not moved then Runtime.setMinimized(false) end
+end)
 track(Minimize.MouseButton1Click:Connect(function()
-    Runtime.minimized = true
-    Main.Visible = false
-    RestoreButton.Visible = true
+    Runtime.setMinimized(true)
 end))
-track(Close.MouseButton1Click:Connect(function()
-    Runtime.alive = false
-    Runtime.antiIdle = false
-    if workspace.CurrentCamera then
-        workspace.CurrentCamera.FieldOfView = Runtime.originalFov
-    end
-    disconnectAll()
-    ScreenGui:Destroy()
-end))
+
+Runtime.showCloseConfirmation = function()
+    if ScreenGui:FindFirstChild("NEXUSCloseConfirmation") then return end
+    local shade = create("Frame", {
+        Name = "NEXUSCloseConfirmation",
+        BackgroundColor3 = Color3.fromRGB(3, 4, 7),
+        BackgroundTransparency = 0.28,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        Active = true,
+        ZIndex = 200,
+    }, ScreenGui)
+    local dialog = create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(290, 166),
+        BackgroundColor3 = COLORS.panel,
+        BorderSizePixel = 0,
+        ZIndex = 201,
+    }, shade)
+    corner(dialog, 13)
+    local heading = label(dialog, "¿Cerrar NEXUS?", 14, COLORS.text, Enum.Font.GothamBold)
+    heading.Position = UDim2.fromOffset(17, 15)
+    heading.Size = UDim2.new(1, -34, 0, 25)
+    heading.ZIndex = 202
+    local description = label(dialog, "Se cerrarán las ventanas y se liberarán los recursos de esta sesión.", 10, COLORS.muted)
+    description.Position = UDim2.fromOffset(18, 47)
+    description.Size = UDim2.new(1, -36, 0, 40)
+    description.TextWrapped = true
+    description.TextYAlignment = Enum.TextYAlignment.Top
+    description.ZIndex = 202
+    local cancel = create("TextButton", {
+        AutoButtonColor = false,
+        Position = UDim2.fromOffset(17, 111),
+        Size = UDim2.fromOffset(122, 36),
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        Text = "Cancelar",
+        TextColor3 = COLORS.text,
+        TextSize = 10,
+        Font = Enum.Font.GothamSemibold,
+        ZIndex = 202,
+    }, dialog)
+    corner(cancel, 8)
+    local confirm = create("TextButton", {
+        AutoButtonColor = false,
+        Position = UDim2.new(1, -139, 0, 111),
+        Size = UDim2.fromOffset(122, 36),
+        BackgroundColor3 = COLORS.danger,
+        BorderSizePixel = 0,
+        Text = "Cerrar script",
+        TextColor3 = Color3.fromRGB(255, 255, 255),
+        TextSize = 10,
+        Font = Enum.Font.GothamSemibold,
+        ZIndex = 202,
+    }, dialog)
+    corner(confirm, 8)
+    track(cancel.MouseButton1Click:Connect(function()
+        if shade.Parent then shade:Destroy() end
+    end))
+    track(confirm.MouseButton1Click:Connect(function()
+        local api = type(_G) == "table" and _G.NEXUS_ControlSuite or nil
+        if api and type(api.Shutdown) == "function" then
+            pcall(api.Shutdown)
+        else
+            Runtime.alive = false
+            Runtime.antiIdle = false
+            if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = Runtime.originalFov end
+            disconnectAll()
+            if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+        end
+    end))
+end
+track(Close.MouseButton1Click:Connect(Runtime.showCloseConfirmation))
 
 -- ANTI-IDLE: Roblox Idled event. This does not bypass anti-cheat.
 if LocalPlayer then
@@ -1002,7 +1350,12 @@ track(RunService.RenderStepped:Connect(function(deltaTime)
             local network = Stats.Network.ServerStatsItem["Data Ping"]
             ping = tostring(math.floor(network:GetValue() + 0.5)) .. " ms"
         end)
+        Runtime.lastPing = ping
         if pingValue and pingValue.Parent then pingValue.Text = ping end
+        if RestoreButton and RestoreButton.Parent then
+            local fpsText = Config.showFps and tostring(Runtime.fps) or "OFF"
+            RestoreButton.Text = "N   " .. fpsText .. " FPS   ·   " .. ping
+        end
         local character = LocalPlayer.Character
         local root = character and character:FindFirstChild("HumanoidRootPart")
         if root and coordinateLabel and coordinateLabel.Parent then
@@ -1021,6 +1374,7 @@ if Config.customFov and workspace.CurrentCamera then
 end
 if Config.antiIdle then Runtime.antiIdle = true end
 updateTheme()
+if Runtime.setLoadingProgress then Runtime.setLoadingProgress(0.34, "Cargando herramientas principales...") end
 
 
 -- ============================================================================
@@ -1030,7 +1384,7 @@ updateTheme()
 -- ============================================================================
 
 local NEXUS2 = {
-    version = "3.0.0",
+    version = "4.0.0",
     profiles = {},
     modules = {},
     windows = {},
@@ -1931,19 +2285,28 @@ end
 local function createUtilityWindow(name, subtitle, width, height)
     if NEXUS2.windows[name] and NEXUS2.windows[name].root.Parent then
         NEXUS2.windows[name].root.Visible = true
+        Runtime.raiseUiWindow(NEXUS2.windows[name].root)
         return NEXUS2.windows[name]
+    end
+    local camera = workspace.CurrentCamera
+    local windowWidth = width or 300
+    local windowHeight = height or 230
+    if camera then
+        windowWidth = math.clamp(windowWidth, 180, math.max(180, camera.ViewportSize.X - 16))
+        windowHeight = math.clamp(windowHeight, 120, math.max(120, camera.ViewportSize.Y - 30))
     end
     local root = create("Frame", {
         Name = "NexusWindow_" .. name:gsub("%W", ""),
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.fromOffset(width or 300, height or 230),
+        Size = UDim2.fromOffset(windowWidth, windowHeight),
         BackgroundColor3 = COLORS.background,
         BorderSizePixel = 0,
         ZIndex = 40,
     }, ScreenGui)
     corner(root, 11)
     local top = create("Frame", {
+        Active = true,
         BackgroundColor3 = COLORS.panel,
         BorderSizePixel = 0,
         Size = UDim2.new(1, 0, 0, 42),
@@ -1965,6 +2328,29 @@ local function createUtilityWindow(name, subtitle, width, height)
         ZIndex = 42,
     }, top)
     corner(close, 7)
+    local resizeToggle = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -62, 0, 6),
+        Size = UDim2.fromOffset(25, 25),
+        Text = "↗",
+        TextColor3 = getAccent(),
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        ZIndex = 42,
+    }, top)
+    corner(resizeToggle, 7)
+    local dragHit = create("TextButton", {
+        Name = "HeaderDragArea",
+        AutoButtonColor = false,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, -94, 1, 0),
+        Text = "",
+        ZIndex = 42,
+    }, top)
     local body = create("Frame", {
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(10, 51),
@@ -1974,29 +2360,69 @@ local function createUtilityWindow(name, subtitle, width, height)
     track(close.MouseButton1Click:Connect(function()
         root.Visible = false
     end))
-    local dragging = false
-    local dragStart = nil
-    local original = nil
-    track(top.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = true
-            dragStart = input.Position
-            original = root.Position
-        end
+    local resizeGrip = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -5, 1, -5),
+        Size = UDim2.fromOffset(18, 18),
+        Text = "◢",
+        TextColor3 = COLORS.muted,
+        TextSize = 10,
+        Visible = false,
+        ZIndex = 43,
+    }, root)
+    corner(resizeGrip, 5)
+    local window = {root = root, body = body, title = title, subtitle = subtitle, resizeToggle = resizeToggle, resizeGrip = resizeGrip, resizeEnabled = false}
+    window.setResizeEnabled = function(enabled)
+        window.resizeEnabled = enabled == true
+        resizeGrip.Visible = window.resizeEnabled
+        resizeToggle.Text = window.resizeEnabled and "✓" or "↗"
+        resizeToggle.TextColor3 = window.resizeEnabled and getAccent() or COLORS.muted
+    end
+    window.setResizeEnabled(false)
+    track(resizeToggle.MouseButton1Click:Connect(function()
+        window.setResizeEnabled(not window.resizeEnabled)
+        notify("Workspace", window.resizeEnabled and "Redimensionamiento activado." or "Redimensionamiento bloqueado.", 2)
     end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            local delta = input.Position - dragStart
-            root.Position = UDim2.new(original.X.Scale, original.X.Offset + delta.X, original.Y.Scale, original.Y.Offset + delta.Y)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = false
-        end
-    end))
-    local window = {root = root, body = body, title = title, subtitle = subtitle}
+    Runtime.bindPointerDrag(resizeGrip, function()
+        if not window.resizeEnabled then return end
+        window.resizeStartSize = root.Size
+        window.resizeStartCenter = root.AbsolutePosition + root.AbsoluteSize / 2
+    end, function(_, delta)
+        if not window.resizeEnabled or not window.resizeStartSize then return end
+        local camera = workspace.CurrentCamera
+        local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+        local newWidth = math.clamp(window.resizeStartSize.X.Offset + delta.X, 180, math.max(180, viewport.X - 20))
+        local newHeight = math.clamp(window.resizeStartSize.Y.Offset + delta.Y, 120, math.max(120, viewport.Y - 30))
+        root.Size = UDim2.fromOffset(newWidth, newHeight)
+        local center = window.resizeStartCenter
+        center = Vector2.new(
+            math.clamp(center.X, math.min(newWidth / 2, viewport.X / 2), math.max(newWidth / 2, viewport.X / 2)),
+            math.clamp(center.Y, math.min(newHeight / 2, viewport.Y / 2), math.max(newHeight / 2, viewport.Y / 2))
+        )
+        root.Position = UDim2.fromOffset(center.X, center.Y)
+    end, function()
+        window.resizeStartSize = nil
+        window.resizeStartCenter = nil
+    end, function() return window.resizeEnabled end)
+    Runtime.bindPointerDrag(dragHit, function()
+        Runtime.raiseUiWindow(root)
+        window.dragCenter = root.AbsolutePosition + root.AbsoluteSize / 2
+    end, function(_, delta)
+        local camera = workspace.CurrentCamera
+        local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+        local size = root.AbsoluteSize
+        local center = window.dragCenter + delta
+        center = Vector2.new(
+            math.clamp(center.X, math.min(size.X / 2, viewport.X / 2), math.max(size.X / 2, viewport.X / 2)),
+            math.clamp(center.Y, math.min(size.Y / 2, viewport.Y / 2), math.max(size.Y / 2, viewport.Y / 2))
+        )
+        root.Position = UDim2.fromOffset(center.X, center.Y)
+    end)
     NEXUS2.windows[name] = window
+    Runtime.raiseUiWindow(root)
     return window
 end
 
@@ -2057,6 +2483,7 @@ local function openColorWheel()
         child:Destroy()
     end
     local wheel = create("ImageButton", {
+        Active = true,
         BackgroundColor3 = Color3.fromRGB(32, 32, 38),
         BorderSizePixel = 0,
         AutoButtonColor = false,
@@ -2065,10 +2492,22 @@ local function openColorWheel()
         Position = UDim2.fromOffset(0, 0),
     }, window.body)
     corner(wheel, 100)
-    local wheelHint = label(window.body, "Toca el círculo para seleccionar el tono.", 9, COLORS.muted)
+    for index = 1, 32 do
+        local angle = ((index - 1) / 32) * math.pi * 2
+        local dot = create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, math.cos(angle) * 67, 0.5, math.sin(angle) * 67),
+            Size = UDim2.fromOffset(14, 14),
+            BackgroundColor3 = Color3.fromHSV((index - 1) / 32, 1, 1),
+            BorderSizePixel = 0,
+        }, wheel)
+        corner(dot, 7)
+    end
+    local wheelHint = label(window.body, "Toca el aro de color para elegir tono y saturación.", 9, COLORS.muted)
     wheelHint.Position = UDim2.fromOffset(0, 176)
     wheelHint.Size = UDim2.new(1, 0, 0, 20)
     local hueBar = create("Frame", {
+        Active = true,
         BackgroundColor3 = COLORS.panel3,
         BorderSizePixel = 0,
         Position = UDim2.fromOffset(0, 207),
@@ -2076,6 +2515,7 @@ local function openColorWheel()
     }, window.body)
     corner(hueBar, 5)
     local satBar = create("Frame", {
+        Active = true,
         BackgroundColor3 = COLORS.panel3,
         BorderSizePixel = 0,
         Position = UDim2.fromOffset(0, 230),
@@ -2083,6 +2523,7 @@ local function openColorWheel()
     }, window.body)
     corner(satBar, 5)
     local valueBar = create("Frame", {
+        Active = true,
         BackgroundColor3 = COLORS.panel3,
         BorderSizePixel = 0,
         Position = UDim2.fromOffset(0, 253),
@@ -2103,16 +2544,11 @@ local function openColorWheel()
         swatch.BackgroundColor3 = color
     end
     local function addWheelInput(guiObject, callback)
-        track(guiObject.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-                callback(input.Position)
-            end
-        end))
-        track(UserInputService.InputChanged:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.Touch and input.UserInputState == Enum.UserInputState.Change then
-                callback(input.Position)
-            end
-        end))
+        Runtime.bindPointerDrag(guiObject, function(position)
+            callback(position)
+        end, function(position)
+            callback(position)
+        end)
     end
     addWheelInput(wheel, function(position)
         local center = wheel.AbsolutePosition + wheel.AbsoluteSize / 2
@@ -2143,7 +2579,7 @@ local function createHotkeyPage()
     local page = createPage("Hotkeys")
     section(page, "Touch shortcuts", "Atajos configurables para abrir paneles.")
     local shortcutCard = card(page, 90)
-    local shortcutText = label(shortcutCard, "Toggle UI: RightControl (teclado)\nMobile: usa el botón flotante N.", 10, COLORS.muted)
+    local shortcutText = label(shortcutCard, "Toggle UI: RightControl (teclado)\nMóvil: arrastra la pastilla de estado para restaurar el panel.", 10, COLORS.muted)
     shortcutText.Size = UDim2.fromScale(1, 1)
     addAction(page, "Abrir Quick Notes", "Abre una ventana independiente de notas.", "Abrir", openQuickNotes)
     addAction(page, "Abrir Session Info", "Muestra información de la sesión actual.", "Abrir", openSessionInfo)
@@ -2157,8 +2593,7 @@ local function bindKeyboardShortcuts()
             return
         end
         if input.KeyCode == Enum.KeyCode.RightControl then
-            Main.Visible = not Main.Visible
-            RestoreButton.Visible = not Main.Visible
+            Runtime.setMinimized(not Runtime.minimized)
         elseif input.KeyCode == Enum.KeyCode.F6 then
             openQuickNotes()
         elseif input.KeyCode == Enum.KeyCode.F7 then
@@ -2310,7 +2745,7 @@ local function attachPageNavigation(name, symbol, page)
         end
         for tabName, tab in pairs(TabButtons) do
             tab.BackgroundColor3 = tabName == name and COLORS.panel3 or COLORS.panel
-            tab.TextColor3 = tabName == name and COLORS.text or COLORS.muted
+            tab.TextColor3 = tabName == name and getAccent() or COLORS.muted
         end
     end))
 end
@@ -2332,52 +2767,6 @@ local function addSearchButton()
     track(searchButton.MouseButton1Click:Connect(function()
         selectTab("Search")
     end))
-end
-
-local function createFloatingButton()
-    local floating = create("TextButton", {
-        Name = "NexusFloatingButton",
-        AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -16, 1, -18),
-        Size = UDim2.fromOffset(48, 48),
-        BackgroundColor3 = COLORS.panel2,
-        BorderSizePixel = 0,
-        Text = "N",
-        TextColor3 = getAccent(),
-        TextSize = 18,
-        Font = Enum.Font.GothamBold,
-        Visible = false,
-        ZIndex = 50,
-    }, ScreenGui)
-    corner(floating, 14)
-    track(floating.MouseButton1Click:Connect(function()
-        Main.Visible = true
-        RestoreButton.Visible = false
-        Runtime.minimized = false
-    end))
-    local holding = false
-    local startPoint = nil
-    local startPos = nil
-    track(floating.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            holding = true
-            startPoint = input.Position
-            startPos = floating.Position
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if holding and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            local delta = input.Position - startPoint
-            floating.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            holding = false
-        end
-    end))
-    NEXUS2.floatingButton = floating
-    return floating
 end
 
 local function applyCompactMode()
@@ -2453,7 +2842,6 @@ local function initializeNexusTwo()
     registerBuiltInCommands()
     createAdvancedPages()
     bindKeyboardShortcuts()
-    createFloatingButton()
     registerAdvancedLifecycle()
     applyCompactMode()
     logEntry("INFO", "NEXUS 2.0", "Advanced modules initialized.")
@@ -2461,6 +2849,7 @@ local function initializeNexusTwo()
 end
 
 initializeNexusTwo()
+if Runtime.setLoadingProgress then Runtime.setLoadingProgress(0.62, "Preparando módulos avanzados...") end
 
 -- Keep the extension API in a single local registry for internal diagnostics.
 NEXUS2.api = {
@@ -2810,7 +3199,7 @@ end)
 -- ============================================================================
 
 local NEXUS3 = {
-    version = "3.0.0",
+    version = "4.0.0",
     deviceScale = Scale.Scale,
     notifications = {},
     samples = {},
@@ -4266,6 +4655,7 @@ NEXUS3.n3WindowLayoutSnapshot = function(window)
         height = window.root.Size.Y.Offset,
         visible = window.root.Visible,
         dock = window.dock or "free",
+        resizeEnabled = window.resizeEnabled == true,
     }
 end
 
@@ -4273,8 +4663,11 @@ NEXUS3.n3ApplyWindowLayout = function(window, layout)
     if type(layout) ~= "table" then
         return false
     end
-    local width = NEXUS3.n3Clamp(layout.width, 180, 720, window.defaultWidth)
-    local height = NEXUS3.n3Clamp(layout.height, 120, 650, window.defaultHeight)
+    local camera = workspace.CurrentCamera
+    local maxWidth = camera and math.max(180, camera.ViewportSize.X - 16) or 720
+    local maxHeight = camera and math.max(120, camera.ViewportSize.Y - 30) or 650
+    local width = NEXUS3.n3Clamp(layout.width, 180, maxWidth, window.defaultWidth)
+    local height = NEXUS3.n3Clamp(layout.height, 120, maxHeight, window.defaultHeight)
     window.root.Size = UDim2.fromOffset(width, height)
     window.root.Position = UDim2.new(
         NEXUS3.n3Clamp(layout.xScale, 0, 1, 0.5),
@@ -4285,6 +4678,7 @@ NEXUS3.n3ApplyWindowLayout = function(window, layout)
     window.root.Position = NEXUS3.n3ClampWindowPosition(window.root.Position, window.root.Size)
     window.root.Visible = layout.visible == true
     window.dock = layout.dock or "free"
+    if window.setResizeEnabled then window.setResizeEnabled(layout.resizeEnabled == true) end
     return true
 end
 
@@ -4336,11 +4730,19 @@ NEXUS3.n3CreateWorkspaceWindow = function(name, titleText, width, height, builde
     local existing = NEXUS3.workspaceWindows[name]
     if existing and existing.root and existing.root.Parent then
         existing.root.Visible = true
-        existing.root.ZIndex = 70 + #NEXUS3.workspaceWindows
+        NEXUS3.n3RaiseWorkspaceWindow(existing)
         return existing
     end
     local defaultWidth = width or 300
     local defaultHeight = height or 230
+    local camera = workspace.CurrentCamera
+    if camera then
+        defaultWidth = math.clamp(defaultWidth, 180, math.max(180, camera.ViewportSize.X - 16))
+        defaultHeight = math.clamp(defaultHeight, 120, math.max(120, camera.ViewportSize.Y - 30))
+    end
+    NEXUS3.zCounter = (NEXUS3.zCounter or 70) + 1
+    if NEXUS3.zCounter > 120 then NEXUS3.zCounter = 71 end
+    local initialZ = NEXUS3.zCounter
     local root = create("Frame", {
         Name = "NEXUS3_Window_" .. name:gsub("%W", ""),
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -4350,10 +4752,11 @@ NEXUS3.n3CreateWorkspaceWindow = function(name, titleText, width, height, builde
         BackgroundTransparency = Config.themeTransparency or 0,
         BorderSizePixel = 0,
         Visible = false,
-        ZIndex = 70 + #NEXUS3.workspaceWindows,
+        ZIndex = initialZ,
     }, ScreenGui)
     corner(root, 11)
     local header = create("Frame", {
+        Active = true,
         BackgroundColor3 = COLORS.panel,
         BorderSizePixel = 0,
         Size = UDim2.new(1, 0, 0, 39),
@@ -4376,6 +4779,29 @@ NEXUS3.n3CreateWorkspaceWindow = function(name, titleText, width, height, builde
         ZIndex = root.ZIndex + 2,
     }, header)
     corner(close, 7)
+    local resizeToggle = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -62, 0, 7),
+        Size = UDim2.fromOffset(25, 25),
+        Text = "↗",
+        TextColor3 = getAccent(),
+        TextSize = 11,
+        Font = Enum.Font.GothamBold,
+        ZIndex = root.ZIndex + 2,
+    }, header)
+    corner(resizeToggle, 7)
+    local dragHit = create("TextButton", {
+        Name = "HeaderDragArea",
+        AutoButtonColor = false,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, -94, 1, 0),
+        Text = "",
+        ZIndex = root.ZIndex + 2,
+    }, header)
     local body = create("Frame", {
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(10, 48),
@@ -4392,6 +4818,7 @@ NEXUS3.n3CreateWorkspaceWindow = function(name, titleText, width, height, builde
         Text = "◢",
         TextColor3 = COLORS.muted,
         TextSize = 10,
+        Visible = false,
         ZIndex = root.ZIndex + 3,
     }, root)
     corner(resizeGrip, 5)
@@ -4400,9 +4827,12 @@ NEXUS3.n3CreateWorkspaceWindow = function(name, titleText, width, height, builde
         title = titleText,
         root = root,
         header = header,
+        dragHit = dragHit,
         body = body,
         close = close,
         resizeGrip = resizeGrip,
+        resizeToggle = resizeToggle,
+        resizeEnabled = false,
         defaultWidth = defaultWidth,
         defaultHeight = defaultHeight,
         dock = "free",
@@ -4410,68 +4840,57 @@ NEXUS3.n3CreateWorkspaceWindow = function(name, titleText, width, height, builde
         wasOpened = false,
     }
     NEXUS3.workspaceWindows[name] = window
+    window.setResizeEnabled = function(enabled)
+        window.resizeEnabled = enabled == true
+        resizeGrip.Visible = window.resizeEnabled
+        resizeToggle.Text = window.resizeEnabled and "✓" or "↗"
+        resizeToggle.TextColor3 = window.resizeEnabled and getAccent() or COLORS.muted
+    end
+    window.setResizeEnabled(false)
     track(close.MouseButton1Click:Connect(function()
         root.Visible = false
     end))
-    local dragStart
-    local originalPosition
-    local dragInput
-    track(header.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            NEXUS3.n3RaiseWorkspaceWindow(window)
-            dragStart = input.Position
-            originalPosition = root.Position
-            dragInput = input
-            window.busy = true
-        end
+    track(resizeToggle.MouseButton1Click:Connect(function()
+        window.setResizeEnabled(not window.resizeEnabled)
+        notify("Workspace", window.resizeEnabled and "Redimensionamiento activado." or "Redimensionamiento bloqueado.", 2)
     end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if window.busy and dragStart and (input == dragInput or input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            local delta = input.Position - dragStart
-            root.Position = NEXUS3.n3ClampWindowPosition(UDim2.new(
-                originalPosition.X.Scale,
-                originalPosition.X.Offset + delta.X,
-                originalPosition.Y.Scale,
-                originalPosition.Y.Offset + delta.Y
-            ), root.Size)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if window.busy and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
-            window.busy = false
-            window.dock = NEXUS3.n3ChooseDock(window)
-            if window.dock ~= "free" then
-                NEXUS3.n3DockWindow(window, window.dock)
-            end
-        end
-    end))
-    local resizeStart
-    local originalSize
-    local resizing = false
-    track(resizeGrip.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            resizing = true
-            resizeStart = input.Position
-            originalSize = root.Size
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if resizing and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            local delta = input.Position - resizeStart
-            local camera = workspace.CurrentCamera
-            local maxWidth = camera and math.max(220, camera.ViewportSize.X - 20) or 720
-            local maxHeight = camera and math.max(150, camera.ViewportSize.Y - 30) or 650
-            local newWidth = math.clamp(originalSize.X.Offset + delta.X, 180, maxWidth)
-            local newHeight = math.clamp(originalSize.Y.Offset + delta.Y, 120, maxHeight)
-            root.Size = UDim2.fromOffset(newWidth, newHeight)
-            root.Position = NEXUS3.n3ClampWindowPosition(root.Position, root.Size)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if resizing and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
-            resizing = false
-        end
-    end))
+    Runtime.bindPointerDrag(dragHit, function()
+        NEXUS3.n3RaiseWorkspaceWindow(window)
+        window.busy = true
+        window.dragCenter = root.AbsolutePosition + root.AbsoluteSize / 2
+    end, function(_, delta)
+        if not window.busy then return end
+        local camera = workspace.CurrentCamera
+        local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+        local size = root.AbsoluteSize
+        local center = window.dragCenter + delta
+        center = Vector2.new(
+            math.clamp(center.X, math.min(size.X / 2, viewport.X / 2), math.max(size.X / 2, viewport.X / 2)),
+            math.clamp(center.Y, math.min(size.Y / 2, viewport.Y / 2), math.max(size.Y / 2, viewport.Y / 2))
+        )
+        root.Position = NEXUS3.n3ClampWindowPosition(UDim2.fromOffset(center.X, center.Y), root.Size)
+    end, function()
+        window.busy = false
+        window.dock = NEXUS3.n3ChooseDock(window)
+        if window.dock ~= "free" then NEXUS3.n3DockWindow(window, window.dock) end
+    end)
+    Runtime.bindPointerDrag(resizeGrip, function(position)
+        if not window.resizeEnabled then return end
+        NEXUS3.n3RaiseWorkspaceWindow(window)
+        window.resizeStart = position
+        window.originalSize = root.Size
+    end, function(position, delta)
+        if not window.resizeEnabled or not window.originalSize then return end
+        local camera = workspace.CurrentCamera
+        local maxWidth = camera and math.max(220, camera.ViewportSize.X - 20) or 720
+        local maxHeight = camera and math.max(150, camera.ViewportSize.Y - 30) or 650
+        local newWidth = math.clamp(window.originalSize.X.Offset + delta.X, 180, maxWidth)
+        local newHeight = math.clamp(window.originalSize.Y.Offset + delta.Y, 120, maxHeight)
+        root.Size = UDim2.fromOffset(newWidth, newHeight)
+        root.Position = NEXUS3.n3ClampWindowPosition(root.Position, root.Size)
+    end, function()
+        window.originalSize = nil
+    end, function() return window.resizeEnabled end)
     if builder then
         NEXUS3.n3SafeCall("WorkspaceBuilder/" .. name, builder, body, window)
     end
@@ -4699,25 +5118,9 @@ NEXUS3.n3CreateWorkspaceWindows = function()
 end
 
 NEXUS3.n3RaiseWorkspaceWindow = function(window)
-    NEXUS3.zCounter += 1
-    if NEXUS3.zCounter > 90 then
-        NEXUS3.zCounter = 71
-    end
-    local base = NEXUS3.zCounter
-    window.root.ZIndex = base
-    for _, descendant in ipairs(window.root:GetDescendants()) do
-        if descendant:IsA("GuiObject") then
-            local depth = 1
-            local ancestor = descendant.Parent
-            while ancestor and ancestor ~= window.root do
-                if ancestor:IsA("GuiObject") then
-                    depth += 1
-                end
-                ancestor = ancestor.Parent
-            end
-            descendant.ZIndex = base + depth
-        end
-    end
+    if not window or not window.root then return end
+    Runtime.raiseUiWindow(window.root)
+    NEXUS3.zCounter = Runtime.windowZCounter
 end
 
 NEXUS3.n3OpenWorkspaceWindow = function(name)
@@ -4772,7 +5175,12 @@ NEXUS3.n3ApplyWorkspacePreset = function(presetName)
     for _, definition in ipairs(preset) do
         local window = NEXUS3.workspaceWindows[definition.name]
         if window then
-            window.root.Size = UDim2.fromOffset(definition.w, definition.h)
+            local maxWidth = math.max(180, viewport.X - 16)
+            local maxHeight = math.max(120, viewport.Y - 30)
+            window.root.Size = UDim2.fromOffset(
+                math.clamp(definition.w, 180, maxWidth),
+                math.clamp(definition.h, 120, maxHeight)
+            )
             window.root.Position = UDim2.fromOffset(viewport.X * definition.x, viewport.Y * definition.y)
             window.root.Position = NEXUS3.n3ClampWindowPosition(window.root.Position, window.root.Size)
             window.root.Visible = true
@@ -4963,6 +5371,7 @@ NEXUS3.n3BuildAppearancePage = function()
     local wheelTitle = label(wheelCard, "HSV COLOR RING", 8, COLORS.muted, Enum.Font.GothamSemibold)
     wheelTitle.Size = UDim2.new(1, 0, 0, 15)
     local wheel = create("Frame", {
+        Active = true,
         BackgroundTransparency = 1,
         Position = UDim2.fromOffset(0, 22),
         Size = UDim2.fromOffset(164, 164),
@@ -5005,6 +5414,7 @@ NEXUS3.n3BuildAppearancePage = function()
         titleObject.Position = UDim2.fromOffset(0, y)
         titleObject.Size = UDim2.new(1, 0, 0, 16)
         local bar = create("Frame", {
+            Active = true,
             BackgroundColor3 = COLORS.panel3,
             BorderSizePixel = 0,
             Position = UDim2.fromOffset(0, y + 22),
@@ -5022,23 +5432,11 @@ NEXUS3.n3BuildAppearancePage = function()
             fill.Size = UDim2.new(ratio, 0, 1, 0)
             callback(ratio)
         end
-        local active = false
-        track(bar.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-                active = true
-                setAt(input.Position.X)
-            end
-        end))
-        track(UserInputService.InputChanged:Connect(function(input)
-            if active and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-                setAt(input.Position.X)
-            end
-        end))
-        track(UserInputService.InputEnded:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-                active = false
-            end
-        end))
+        Runtime.bindPointerDrag(bar, function(position)
+            setAt(position.X)
+        end, function(position)
+            setAt(position.X)
+        end)
         return fill
     end
     local function commitColor()
@@ -5054,7 +5452,6 @@ NEXUS3.n3BuildAppearancePage = function()
             segment.BackgroundTransparency = 0
         end
     end
-    local activeTouch = nil
     local function setHueAndSaturation(position)
         local center = wheel.AbsolutePosition + wheel.AbsoluteSize / 2
         local delta = position - center
@@ -5066,22 +5463,11 @@ NEXUS3.n3BuildAppearancePage = function()
         saturation = math.clamp(distance / 79, 0.05, 1)
         commitColor()
     end
-    track(wheel.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            activeTouch = input
-            setHueAndSaturation(input.Position)
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if activeTouch and (input == activeTouch or input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            setHueAndSaturation(input.Position)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            activeTouch = nil
-        end
-    end))
+    Runtime.bindPointerDrag(wheel, function(position)
+        setHueAndSaturation(position)
+    end, function(position)
+        setHueAndSaturation(position)
+    end)
     createChannel("BRIGHTNESS", 0, brightness, function(value)
         brightness = value
         commitColor()
@@ -5151,8 +5537,8 @@ NEXUS3.n3BuildAppearancePage = function()
         corner(presetButton, 7)
         track(presetButton.MouseButton1Click:Connect(function()
             Main.Size = preset.size
-            Scale.Scale = preset.scale
             Config.windowScale = preset.scale
+            Scale.Scale = math.clamp((NEXUS3.deviceScale or 1) * preset.scale, 0.45, 1.1)
             notify("Appearance", preset.name .. " preset applied.")
         end))
     end
@@ -5352,79 +5738,8 @@ NEXUS3.n3RegisterCommands = function()
 end
 
 NEXUS3.n3BuildQuickDock = function()
-    local dock = create("Frame", {
-        Name = "NEXUS3_QuickDock",
-        AnchorPoint = Vector2.new(1, 1),
-        Position = UDim2.new(1, -12, 1, -150),
-        Size = UDim2.fromOffset(46, 196),
-        BackgroundColor3 = COLORS.panel,
-        BackgroundTransparency = 0.08,
-        BorderSizePixel = 0,
-        Visible = UserInputService.TouchEnabled,
-        ZIndex = 65,
-    }, ScreenGui)
-    corner(dock, 13)
-    local dockLayout = create("UIListLayout", {
-        Padding = UDim.new(0, 6),
-        HorizontalAlignment = Enum.HorizontalAlignment.Center,
-        SortOrder = Enum.SortOrder.LayoutOrder,
-    }, dock)
-    padding(dock, 5, 5, 6, 6)
-    local actions = {
-        {text = "N", tip = "NEXUS", callback = function()
-            Main.Visible = not Main.Visible
-            RestoreButton.Visible = not Main.Visible
-        end},
-        {text = "⌕", tip = "Command Palette", callback = function()
-            NEXUS3.n3OpenWorkspaceWindow("Command Palette")
-        end},
-        {text = "◷", tip = "Performance", callback = function()
-            NEXUS3.n3OpenWorkspaceWindow("Performance")
-        end},
-        {text = "▦", tip = "Workspace", callback = function()
-            selectTab("Workspace")
-            Main.Visible = true
-            RestoreButton.Visible = false
-        end},
-    }
-    for _, action in ipairs(actions) do
-        local quick = create("TextButton", {
-            AutoButtonColor = false,
-            BackgroundColor3 = COLORS.panel3,
-            BorderSizePixel = 0,
-            Size = UDim2.fromOffset(34, 34),
-            Text = action.text,
-            TextColor3 = getAccent(),
-            TextSize = 14,
-            Font = Enum.Font.GothamBold,
-            ZIndex = 66,
-        }, dock)
-        corner(quick, 9)
-        track(quick.MouseButton1Click:Connect(action.callback))
-    end
-    local dragging = false
-    local origin
-    local original
-    track(dock.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = true
-            origin = input.Position
-            original = dock.Position
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
-            local delta = input.Position - origin
-            dock.Position = UDim2.new(original.X.Scale, original.X.Offset + delta.X, original.Y.Scale, original.Y.Offset + delta.Y)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = false
-        end
-    end))
-    NEXUS3.quickDock = dock
-    return dock
+    NEXUS3.quickDock = nil
+    return nil
 end
 
 NEXUS3.n3ApplyThemeToWorkspace = function()
@@ -5443,14 +5758,13 @@ NEXUS3.n3ApplyThemeToWorkspace = function()
             end
         end
     end
-    if NEXUS3.quickDock then
-        for _, child in ipairs(NEXUS3.quickDock:GetChildren()) do
-            if child:IsA("TextButton") then
-                child.TextColor3 = color
-            end
+    for _, child in ipairs(ScreenGui:GetDescendants()) do
+        if child:GetAttribute("NEXUSAccentText") and child:IsA("GuiObject") then
+            child.TextColor3 = color
         end
     end
 end
+Runtime.applyExtendedTheme = NEXUS3.n3ApplyThemeToWorkspace
 
 NEXUS3.n3BuildAllPages = function()
     local dashboard = NEXUS3.n3BuildDashboardPage()
@@ -5563,8 +5877,7 @@ NEXUS3.n3AddQuickAccessCommands = function()
         selectTab("Modules")
     end, {"modules", "registry", "features"})
     registerCommand("Toggle Main Window", "Interface", "Oculta o muestra la ventana principal.", function()
-        Main.Visible = not Main.Visible
-        RestoreButton.Visible = not Main.Visible
+        Runtime.setMinimized(not Runtime.minimized)
     end, {"hide", "show", "toggle", "main"})
     registerCommand("Center Main Window", "Interface", "Coloca la ventana principal en el centro.", function()
         Main.Position = UDim2.fromScale(0.5, 0.5)
@@ -5620,7 +5933,6 @@ NEXUS3.n3Initialize = function()
     if NEXUS3.refreshCommands then
         NEXUS3.refreshCommands()
     end
-    NEXUS3.n3BuildQuickDock()
     NEXUS3.n3ConfigureNavigation()
     NEXUS3.n3PatchNavigationAliases()
     NEXUS3.n3PatchTabButtons()
@@ -5636,15 +5948,15 @@ NEXUS3.n3Initialize = function()
     Main.BackgroundTransparency = Config.themeTransparency
     Content.BackgroundTransparency = Config.themeTransparency
     Sidebar.BackgroundTransparency = Config.themeTransparency
-    NEXUS3.n3PushLog("INFO", "NEXUS 3.0", "Workspace, performance and recovery systems ready.")
-    notify("NEXUS 3.0", "Workspace and advanced systems initialized.", 3)
+    NEXUS3.n3PushLog("INFO", "NEXUS 4.0", "Workspace, performance and recovery systems ready.")
+    notify("NEXUS 4.0", "Workspace and advanced systems initialized.", 3)
 end
 
 NEXUS3.n3Initialize()
+if Runtime.setLoadingProgress then Runtime.setLoadingProgress(0.88, "Aplicando ajustes y ventanas...") end
+if Runtime.finishLoading then Runtime.finishLoading() end
 
--- Persist session state on GUI destruction. This connection is deliberately
--- not placed in the shared connection registry because the close control
--- disconnects that registry immediately before destroying ScreenGui.
+-- Persist session state on GUI destruction.
 ScreenGui.Destroying:Connect(function()
     NEXUS3.n3CloseSession()
     if Runtime.alive then
@@ -5719,15 +6031,6 @@ saveConfig = function()
         NEXUS3.n3SavePlaceProfile()
     end
     return ok
-end
-
--- Keep the NEXUS floating shortcut available after restoring the main panel.
-if NEXUS2.floatingButton then
-    track(NEXUS2.floatingButton.MouseButton1Click:Connect(function()
-        Main.Visible = true
-        RestoreButton.Visible = false
-        Runtime.minimized = false
-    end))
 end
 
 -- A safe, explicit API for other local NEXUS modules. It only exposes UI,
