@@ -2840,7 +2840,7 @@ local NEXUS3 = {
 
 NEXUS2.version = NEXUS3.version
 
-local function n3Text(value, fallback)
+NEXUS3.n3Text = function(value, fallback)
     if value == nil then
         return fallback or ""
     end
@@ -2848,7 +2848,7 @@ local function n3Text(value, fallback)
     return ok and output or (fallback or "")
 end
 
-local function n3Clamp(value, low, high, fallback)
+NEXUS3.n3Clamp = function(value, low, high, fallback)
     local number = tonumber(value)
     if not number or number ~= number or number == math.huge or number == -math.huge then
         return fallback or low
@@ -2856,7 +2856,7 @@ local function n3Clamp(value, low, high, fallback)
     return math.clamp(number, low, high)
 end
 
-local function n3Copy(value, seen)
+NEXUS3.n3Copy = function(value, seen)
     if type(value) ~= "table" then
         return value
     end
@@ -2867,12 +2867,12 @@ local function n3Copy(value, seen)
     local copy = {}
     seen[value] = copy
     for key, child in pairs(value) do
-        copy[n3Copy(key, seen)] = n3Copy(child, seen)
+        copy[NEXUS3.n3Copy(key, seen)] = NEXUS3.n3Copy(child, seen)
     end
     return copy
 end
 
-local function n3ArrayContains(values, expected)
+NEXUS3.n3ArrayContains = function(values, expected)
     for _, value in ipairs(values or {}) do
         if value == expected then
             return true
@@ -2881,7 +2881,7 @@ local function n3ArrayContains(values, expected)
     return false
 end
 
-local function n3ArrayRemove(values, expected)
+NEXUS3.n3ArrayRemove = function(values, expected)
     for index = #values, 1, -1 do
         if values[index] == expected then
             table.remove(values, index)
@@ -2891,12 +2891,12 @@ local function n3ArrayRemove(values, expected)
     return false
 end
 
-local function n3Round(value, places)
+NEXUS3.n3Round = function(value, places)
     local scale = 10 ^ (places or 0)
     return math.floor((value * scale) + 0.5) / scale
 end
 
-local function n3FormatDuration(seconds)
+NEXUS3.n3FormatDuration = function(seconds)
     local total = math.max(0, math.floor(seconds or 0))
     local hours = math.floor(total / 3600)
     local minutes = math.floor((total % 3600) / 60)
@@ -2907,7 +2907,7 @@ local function n3FormatDuration(seconds)
     return string.format("%02d:%02d", minutes, remaining)
 end
 
-local function n3FormatBytes(bytes)
+NEXUS3.n3FormatBytes = function(bytes)
     local amount = math.max(0, tonumber(bytes) or 0)
     if amount < 1024 then
         return string.format("%.0f B", amount)
@@ -2918,7 +2918,7 @@ local function n3FormatBytes(bytes)
     return string.format("%.2f MB", amount / (1024 * 1024))
 end
 
-local function n3GetPing()
+NEXUS3.n3GetPing = function()
     local pingValueLocal
     local ok = pcall(function()
         pingValueLocal = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
@@ -2929,7 +2929,7 @@ local function n3GetPing()
     return math.max(0, pingValueLocal)
 end
 
-local function n3GetMemory()
+NEXUS3.n3GetMemory = function()
     local memory
     local ok = pcall(function()
         memory = Stats:GetTotalMemoryUsageMb()
@@ -2940,7 +2940,7 @@ local function n3GetMemory()
     return memory
 end
 
-local function n3GetPlayerState()
+NEXUS3.n3GetPlayerState = function()
     local character = LocalPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
     local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -2957,23 +2957,23 @@ local function n3GetPlayerState()
     }
 end
 
-local function n3PushLog(level, title, message)
+NEXUS3.n3PushLog = function(level, title, message)
     logEntry(level, title, message)
 end
 
-local function n3SafeCall(labelText, callback, ...)
+NEXUS3.n3SafeCall = function(labelText, callback, ...)
     local parameters = table.pack(...)
     local result = table.pack(pcall(function()
         return callback(table.unpack(parameters, 1, parameters.n))
     end))
     if not result[1] then
-        n3PushLog("ERROR", labelText, result[2])
+        NEXUS3.n3PushLog("ERROR", labelText, result[2])
         return false, result[2]
     end
     return true, table.unpack(result, 2, result.n)
 end
 
-local function n3EnsureDirectory(path)
+NEXUS3.n3EnsureDirectory = function(path)
     if type(makefolder) ~= "function" then
         return false, "La API makefolder no está disponible."
     end
@@ -2987,7 +2987,7 @@ local function n3EnsureDirectory(path)
     return created, err
 end
 
-local function n3SafeWrite(path, content)
+NEXUS3.n3SafeWrite = function(path, content)
     if type(writefile) ~= "function" then
         return false, "La API writefile no está disponible."
     end
@@ -2995,7 +2995,7 @@ local function n3SafeWrite(path, content)
     return ok, err
 end
 
-local function n3SafeRead(path)
+NEXUS3.n3SafeRead = function(path)
     if type(readfile) ~= "function" or type(isfile) ~= "function" then
         return nil, "Las APIs de lectura no están disponibles."
     end
@@ -3011,7 +3011,7 @@ local function n3SafeRead(path)
     return data
 end
 
-local function n3SafeDecode(encoded)
+NEXUS3.n3SafeDecode = function(encoded)
     if type(encoded) ~= "string" then
         return nil, "El contenido debe ser texto JSON."
     end
@@ -3024,7 +3024,7 @@ local function n3SafeDecode(encoded)
     return decoded
 end
 
-local function n3Encode(value)
+NEXUS3.n3Encode = function(value)
     local ok, encoded = pcall(function()
         return HttpService:JSONEncode(value)
     end)
@@ -3034,53 +3034,53 @@ local function n3Encode(value)
     return encoded
 end
 
-local function n3WriteJson(path, value)
-    local encoded, encodeError = n3Encode(value)
+NEXUS3.n3WriteJson = function(path, value)
+    local encoded, encodeError = NEXUS3.n3Encode(value)
     if not encoded then
         return false, encodeError
     end
-    return n3SafeWrite(path, encoded)
+    return NEXUS3.n3SafeWrite(path, encoded)
 end
 
-local function n3ReadJson(path)
-    local encoded, readError = n3SafeRead(path)
+NEXUS3.n3ReadJson = function(path)
+    local encoded, readError = NEXUS3.n3SafeRead(path)
     if not encoded then
         return nil, readError
     end
-    return n3SafeDecode(encoded)
+    return NEXUS3.n3SafeDecode(encoded)
 end
 
-local function n3Timestamp()
+NEXUS3.n3Timestamp = function()
     return os.date("%Y-%m-%d %H:%M:%S")
 end
 
-local function n3PlaceKey()
+NEXUS3.n3PlaceKey = function()
     return tostring(game.PlaceId)
 end
 
-local function n3PlaceFolder()
+NEXUS3.n3PlaceFolder = function()
     return "NEXUS/Places"
 end
 
-local function n3BackupFolder()
+NEXUS3.n3BackupFolder = function()
     return "NEXUS/Backups"
 end
 
-local function n3SessionPath()
+NEXUS3.n3SessionPath = function()
     return "NEXUS/sessions.json"
 end
 
-local function n3PlaceConfigPath()
-    return n3PlaceFolder() .. "/" .. n3PlaceKey() .. ".json"
+NEXUS3.n3PlaceConfigPath = function()
+    return NEXUS3.n3PlaceFolder() .. "/" .. NEXUS3.n3PlaceKey() .. ".json"
 end
 
-local function n3BackupPath()
+NEXUS3.n3BackupPath = function()
     local token = string.sub(HttpService:GenerateGUID(false), 1, 8)
-    return n3BackupFolder() .. "/settings_" .. tostring(os.time()) .. "_" .. token .. ".json"
+    return NEXUS3.n3BackupFolder() .. "/settings_" .. tostring(os.time()) .. "_" .. token .. ".json"
 end
 
-local function n3ReadSessionHistory()
-    local stored = n3ReadJson(n3SessionPath())
+NEXUS3.n3ReadSessionHistory = function()
+    local stored = NEXUS3.n3ReadJson(NEXUS3.n3SessionPath())
     if type(stored) == "table" and type(stored.entries) == "table" then
         NEXUS3.sessions = stored.entries
     else
@@ -3089,7 +3089,7 @@ local function n3ReadSessionHistory()
     for _, session in ipairs(NEXUS3.sessions) do
         if session.status == "active" then
             session.status = "interrupted"
-            session.endedAt = n3Timestamp()
+            session.endedAt = NEXUS3.n3Timestamp()
             if tonumber(session.startedEpoch) then
                 session.durationSeconds = math.max(tonumber(session.durationSeconds) or 0, os.time() - tonumber(session.startedEpoch))
             end
@@ -3097,28 +3097,28 @@ local function n3ReadSessionHistory()
     end
 end
 
-local function n3PersistSessionHistory()
-    if not n3EnsureDirectory("NEXUS") then
+NEXUS3.n3PersistSessionHistory = function()
+    if not NEXUS3.n3EnsureDirectory("NEXUS") then
         return false
     end
     while #NEXUS3.sessions > 80 do
         table.remove(NEXUS3.sessions, 1)
     end
-    return n3WriteJson(n3SessionPath(), {
+    return NEXUS3.n3WriteJson(NEXUS3.n3SessionPath(), {
         schema = 1,
         entries = NEXUS3.sessions,
-        updatedAt = n3Timestamp(),
+        updatedAt = NEXUS3.n3Timestamp(),
     })
 end
 
-local function n3BeginSession()
-    n3ReadSessionHistory()
+NEXUS3.n3BeginSession = function()
+    NEXUS3.n3ReadSessionHistory()
     local session = {
         id = HttpService:GenerateGUID(false),
         placeId = game.PlaceId,
         placeName = game.Name,
         jobId = game.JobId,
-        startedAt = n3Timestamp(),
+        startedAt = NEXUS3.n3Timestamp(),
         startedEpoch = os.time(),
         endedAt = nil,
         durationSeconds = 0,
@@ -3128,60 +3128,60 @@ local function n3BeginSession()
     }
     table.insert(NEXUS3.sessions, session)
     NEXUS3.activeSession = session
-    n3PersistSessionHistory()
+    NEXUS3.n3PersistSessionHistory()
     return session
 end
 
-local function n3UpdateActiveSession(status)
+NEXUS3.n3UpdateActiveSession = function(status)
     local session = NEXUS3.activeSession
     if not session then
         return false
     end
     session.durationSeconds = math.max(0, os.time() - session.startedEpoch)
-    session.lastUpdatedAt = n3Timestamp()
+    session.lastUpdatedAt = NEXUS3.n3Timestamp()
     if status then
         session.status = status
-        session.endedAt = n3Timestamp()
+        session.endedAt = NEXUS3.n3Timestamp()
     end
-    return n3PersistSessionHistory()
+    return NEXUS3.n3PersistSessionHistory()
 end
 
-local function n3CloseSession()
+NEXUS3.n3CloseSession = function()
     if NEXUS3.activeSession then
-        n3UpdateActiveSession("closed")
+        NEXUS3.n3UpdateActiveSession("closed")
         NEXUS3.activeSession = nil
     end
 end
 
-local function n3StartSessionPersistence()
+NEXUS3.n3StartSessionPersistence = function()
     task.spawn(function()
         while Runtime.alive and NEXUS3.activeSession do
             task.wait(NEXUS3.sessionPersistInterval)
             if Runtime.alive and NEXUS3.activeSession then
-                n3UpdateActiveSession(nil)
+                NEXUS3.n3UpdateActiveSession(nil)
             end
         end
     end)
 end
 
-local function n3SavePlaceProfile()
-    local directoryOk, directoryError = n3EnsureDirectory("NEXUS")
+NEXUS3.n3SavePlaceProfile = function()
+    local directoryOk, directoryError = NEXUS3.n3EnsureDirectory("NEXUS")
     if not directoryOk then
         return false, directoryError
     end
-    local placeOk, placeError = n3EnsureDirectory(n3PlaceFolder())
+    local placeOk, placeError = NEXUS3.n3EnsureDirectory(NEXUS3.n3PlaceFolder())
     if not placeOk then
         return false, placeError
     end
     local snapshot = snapshotConfig()
     snapshot.placeId = game.PlaceId
     snapshot.placeName = game.Name
-    snapshot.savedAt = n3Timestamp()
-    return n3WriteJson(n3PlaceConfigPath(), snapshot)
+    snapshot.savedAt = NEXUS3.n3Timestamp()
+    return NEXUS3.n3WriteJson(NEXUS3.n3PlaceConfigPath(), snapshot)
 end
 
-local function n3LoadPlaceProfile()
-    local snapshot, err = n3ReadJson(n3PlaceConfigPath())
+NEXUS3.n3LoadPlaceProfile = function()
+    local snapshot, err = NEXUS3.n3ReadJson(NEXUS3.n3PlaceConfigPath())
     if not snapshot then
         return false, err or "No existe configuración para esta experiencia."
     end
@@ -3195,32 +3195,32 @@ local function n3LoadPlaceProfile()
     return true, snapshot.placeName or game.Name
 end
 
-local function n3BackupCurrentConfig()
-    if not n3EnsureDirectory("NEXUS") then
+NEXUS3.n3BackupCurrentConfig = function()
+    if not NEXUS3.n3EnsureDirectory("NEXUS") then
         return false, "No se pudo preparar la carpeta NEXUS."
     end
-    if not n3EnsureDirectory(n3BackupFolder()) then
+    if not NEXUS3.n3EnsureDirectory(NEXUS3.n3BackupFolder()) then
         return false, "No se pudo preparar la carpeta de respaldos."
     end
     local snapshot = snapshotConfig()
-    snapshot.backupCreatedAt = n3Timestamp()
+    snapshot.backupCreatedAt = NEXUS3.n3Timestamp()
     snapshot.placeId = game.PlaceId
-    local path = n3BackupPath()
-    local ok, err = n3WriteJson(path, snapshot)
+    local path = NEXUS3.n3BackupPath()
+    local ok, err = NEXUS3.n3WriteJson(path, snapshot)
     return ok, ok and path or err
 end
 
-local function n3ListBackups()
+NEXUS3.n3ListBackups = function()
     local files = {}
     if type(listfiles) ~= "function" then
         return files
     end
-    local ok, results = pcall(listfiles, n3BackupFolder())
+    local ok, results = pcall(listfiles, NEXUS3.n3BackupFolder())
     if not ok or type(results) ~= "table" then
         return files
     end
     for _, filePath in ipairs(results) do
-        if n3Text(filePath):match("%.json$") then
+        if NEXUS3.n3Text(filePath):match("%.json$") then
             table.insert(files, filePath)
         end
     end
@@ -3230,11 +3230,11 @@ local function n3ListBackups()
     return files
 end
 
-local function n3RestoreBackup(filePath)
+NEXUS3.n3RestoreBackup = function(filePath)
     if type(filePath) ~= "string" or not filePath:match("^NEXUS/Backups/[%w_%-]+%.json$") then
         return false, "Ruta de respaldo no válida."
     end
-    local backup, err = n3ReadJson(filePath)
+    local backup, err = NEXUS3.n3ReadJson(filePath)
     if not backup then
         return false, err
     end
@@ -3255,27 +3255,27 @@ local function n3RestoreBackup(filePath)
     return true
 end
 
-local function n3GetCurrentSettingsSnapshot()
+NEXUS3.n3GetCurrentSettingsSnapshot = function()
     return {
         product = APP_NAME,
         version = NEXUS3.version,
         schema = 3,
-        createdAt = n3Timestamp(),
+        createdAt = NEXUS3.n3Timestamp(),
         place = {
             id = game.PlaceId,
             name = game.Name,
         },
-        settings = n3Copy(Config),
-        layout = n3Copy(Config.workspaceLayouts or {}),
+        settings = NEXUS3.n3Copy(Config),
+        layout = NEXUS3.n3Copy(Config.workspaceLayouts or {}),
     }
 end
 
-local function n3ExportCurrentSettings()
-    return n3Encode(n3GetCurrentSettingsSnapshot())
+NEXUS3.n3ExportCurrentSettings = function()
+    return NEXUS3.n3Encode(NEXUS3.n3GetCurrentSettingsSnapshot())
 end
 
-local function n3ImportSettings(encoded, applyImmediately)
-    local data, err = n3SafeDecode(encoded)
+NEXUS3.n3ImportSettings = function(encoded, applyImmediately)
+    local data, err = NEXUS3.n3SafeDecode(encoded)
     if not data then
         return false, err
     end
@@ -3287,20 +3287,20 @@ local function n3ImportSettings(encoded, applyImmediately)
         return applyConfigSnapshot(snapshot)
     end
     local safeName = "NEXUS/Imported_" .. tostring(os.time()) .. ".json"
-    if not n3EnsureDirectory("NEXUS") then
+    if not NEXUS3.n3EnsureDirectory("NEXUS") then
         return false, "No se pudo crear la carpeta NEXUS."
     end
-    return n3WriteJson(safeName, data)
+    return NEXUS3.n3WriteJson(safeName, data)
 end
 
-local function n3SetSafeMode(enabled)
+NEXUS3.n3SetSafeMode = function(enabled)
     NEXUS3.safeMode = enabled == true
     Config.safeMode = NEXUS3.safeMode
     local path = "NEXUS/safe_mode.json"
-    if n3EnsureDirectory("NEXUS") then
-        n3WriteJson(path, {
+    if NEXUS3.n3EnsureDirectory("NEXUS") then
+        NEXUS3.n3WriteJson(path, {
             enabled = NEXUS3.safeMode,
-            updatedAt = n3Timestamp(),
+            updatedAt = NEXUS3.n3Timestamp(),
         })
     end
     if NEXUS3.safeMode then
@@ -3313,19 +3313,19 @@ local function n3SetSafeMode(enabled)
     else
         notify("Safe Mode", "Modo seguro desactivado. Activa manualmente los módulos que necesites.", 3)
     end
-    n3PushLog("INFO", "Safe Mode", tostring(NEXUS3.safeMode))
+    NEXUS3.n3PushLog("INFO", "Safe Mode", tostring(NEXUS3.safeMode))
     return true
 end
 
-local function n3LoadSafeModeFlag()
-    local saved = n3ReadJson("NEXUS/safe_mode.json")
+NEXUS3.n3LoadSafeModeFlag = function()
+    local saved = NEXUS3.n3ReadJson("NEXUS/safe_mode.json")
     if type(saved) == "table" and saved.enabled == true then
         NEXUS3.safeMode = true
         Config.safeMode = true
     end
 end
 
-local function n3SetLanguage(language)
+NEXUS3.n3SetLanguage = function(language)
     if language ~= "es" and language ~= "en" then
         return false, "Idioma no compatible."
     end
@@ -3444,13 +3444,13 @@ local NEXUS3_TEXT = {
     },
 }
 
-local function n3L(key)
+NEXUS3.n3L = function(key)
     local language = NEXUS3_TEXT[NEXUS3.currentLanguage] or NEXUS3_TEXT.es
     return language[key] or NEXUS3_TEXT.es[key] or key
 end
 
-local function n3LocalizedLabel(parent, key, size, color, font)
-    local object = label(parent, n3L(key), size, color, font)
+NEXUS3.n3LocalizedLabel = function(parent, key, size, color, font)
+    local object = label(parent, NEXUS3.n3L(key), size, color, font)
     table.insert(NEXUS3.localizedObjects, {
         object = object,
         translate = function(language)
@@ -3461,13 +3461,13 @@ local function n3LocalizedLabel(parent, key, size, color, font)
     return object
 end
 
-local function n3LocalizedButton(parent, key, callback, dimensions)
+NEXUS3.n3LocalizedButton = function(parent, key, callback, dimensions)
     local object = create("TextButton", {
         AutoButtonColor = false,
         BackgroundColor3 = COLORS.panel3,
         BorderSizePixel = 0,
         Size = dimensions or UDim2.new(1, 0, 0, 35),
-        Text = n3L(key),
+        Text = NEXUS3.n3L(key),
         TextColor3 = COLORS.text,
         TextSize = 10,
         Font = Enum.Font.GothamMedium,
@@ -3482,15 +3482,15 @@ local function n3LocalizedButton(parent, key, callback, dimensions)
     })
     track(object.MouseButton1Click:Connect(function()
         if callback then
-            n3SafeCall("LocalizedButton/" .. key, callback)
+            NEXUS3.n3SafeCall("LocalizedButton/" .. key, callback)
         end
     end))
     return object
 end
 
-local function n3CreatePage(name, titleKey, description)
+NEXUS3.n3CreatePage = function(name, titleKey, description)
     local page = createPage(name)
-    local heading = section(page, n3L(titleKey), description)
+    local heading = section(page, NEXUS3.n3L(titleKey), description)
     local titleObject = heading:FindFirstChildWhichIsA("TextLabel")
     if titleObject then
         table.insert(NEXUS3.localizedObjects, {
@@ -3504,7 +3504,7 @@ local function n3CreatePage(name, titleKey, description)
     return page
 end
 
-local function n3AddValueCard(parent, title, value, iconText)
+NEXUS3.n3AddValueCard = function(parent, title, value, iconText)
     local item = card(parent, 69)
     local icon = label(item, iconText or "•", 13, getAccent(), Enum.Font.GothamSemibold)
     icon.Size = UDim2.fromOffset(22, 25)
@@ -3521,7 +3521,7 @@ local function n3AddValueCard(parent, title, value, iconText)
     }
 end
 
-local function n3AddSectionDivider(parent, textValue)
+NEXUS3.n3AddSectionDivider = function(parent, textValue)
     local wrapper = create("Frame", {
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, 24),
@@ -3538,7 +3538,7 @@ local function n3AddSectionDivider(parent, textValue)
     return wrapper
 end
 
-local function n3CreateActionRow(parent, title, detail, actionText, callback)
+NEXUS3.n3CreateActionRow = function(parent, title, detail, actionText, callback)
     local row = create("Frame", {
         BackgroundColor3 = COLORS.panel2,
         BorderSizePixel = 0,
@@ -3558,19 +3558,19 @@ local function n3CreateActionRow(parent, title, detail, actionText, callback)
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, -8, 0.5, 0),
         Size = UDim2.fromOffset(88, 30),
-        Text = actionText or n3L("open"),
+        Text = actionText or NEXUS3.n3L("open"),
         TextColor3 = COLORS.text,
         TextSize = 9,
         Font = Enum.Font.GothamMedium,
     }, row)
     corner(action, 7)
     track(action.MouseButton1Click:Connect(function()
-        n3SafeCall("ActionRow/" .. title, callback or function() end)
+        NEXUS3.n3SafeCall("ActionRow/" .. title, callback or function() end)
     end))
     return row
 end
 
-local function n3CreateScroll(parent, height)
+NEXUS3.n3CreateScroll = function(parent, height)
     local scroll = create("ScrollingFrame", {
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -3589,7 +3589,7 @@ local function n3CreateScroll(parent, height)
     return scroll, layout
 end
 
-local function n3ClearGuiList(holder, preserveLayouts)
+NEXUS3.n3ClearGuiList = function(holder, preserveLayouts)
     for _, child in ipairs(holder:GetChildren()) do
         if child:IsA("GuiObject") then
             child:Destroy()
@@ -3599,11 +3599,11 @@ local function n3ClearGuiList(holder, preserveLayouts)
     end
 end
 
-local function n3ScrollToTop(scroll)
+NEXUS3.n3ScrollToTop = function(scroll)
     scroll.CanvasPosition = Vector2.new(0, 0)
 end
 
-local function n3BuildMetricGrid(parent, columns)
+NEXUS3.n3BuildMetricGrid = function(parent, columns)
     local holder = create("Frame", {
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, 150),
@@ -3620,17 +3620,17 @@ local function n3BuildMetricGrid(parent, columns)
     return holder
 end
 
-local function n3GetSessionUptime()
+NEXUS3.n3GetSessionUptime = function()
     return math.max(0, os.clock() - NEXUS3.startedClock)
 end
 
-local function n3CurrentStats()
-    local playerState = n3GetPlayerState()
+NEXUS3.n3CurrentStats = function()
+    local playerState = NEXUS3.n3GetPlayerState()
     return {
         fps = Runtime.fps or 0,
-        ping = n3GetPing(),
-        memory = n3GetMemory(),
-        uptime = n3GetSessionUptime(),
+        ping = NEXUS3.n3GetPing(),
+        memory = NEXUS3.n3GetMemory(),
+        uptime = NEXUS3.n3GetSessionUptime(),
         health = playerState.health,
         maxHealth = playerState.maxHealth,
         moveSpeed = playerState.moveSpeed,
@@ -3638,13 +3638,13 @@ local function n3CurrentStats()
     }
 end
 
-local function n3AppendSample()
+NEXUS3.n3AppendSample = function()
     local now = os.clock()
     if now - NEXUS3.lastSample < NEXUS3.sampleInterval then
         return false
     end
     NEXUS3.lastSample = now
-    local current = n3CurrentStats()
+    local current = NEXUS3.n3CurrentStats()
     local sample = {
         timestamp = os.time(),
         fps = current.fps,
@@ -3659,7 +3659,7 @@ local function n3AppendSample()
     return true
 end
 
-local function n3SeriesAverage(key)
+NEXUS3.n3SeriesAverage = function(key)
     local total = 0
     local count = 0
     for _, sample in ipairs(NEXUS3.samples) do
@@ -3675,7 +3675,7 @@ local function n3SeriesAverage(key)
     return total / count
 end
 
-local function n3SeriesMinimum(key)
+NEXUS3.n3SeriesMinimum = function(key)
     local minimum = nil
     for _, sample in ipairs(NEXUS3.samples) do
         local value = sample[key]
@@ -3686,7 +3686,7 @@ local function n3SeriesMinimum(key)
     return minimum
 end
 
-local function n3SeriesMaximum(key)
+NEXUS3.n3SeriesMaximum = function(key)
     local maximum = nil
     for _, sample in ipairs(NEXUS3.samples) do
         local value = sample[key]
@@ -3697,13 +3697,13 @@ local function n3SeriesMaximum(key)
     return maximum
 end
 
-local function n3PushNotification(title, message, level, duration)
+NEXUS3.n3PushNotification = function(title, message, level, duration)
     local item = {
         id = HttpService:GenerateGUID(false),
-        title = n3Text(title, "NEXUS"),
-        message = n3Text(message),
+        title = NEXUS3.n3Text(title, "NEXUS"),
+        message = NEXUS3.n3Text(message),
         level = level or "INFO",
-        createdAt = n3Timestamp(),
+        createdAt = NEXUS3.n3Timestamp(),
         timestamp = os.time(),
         read = false,
         duration = duration or 3,
@@ -3715,16 +3715,16 @@ local function n3PushNotification(title, message, level, duration)
     return item
 end
 
-local n3OriginalNotify = notify
+NEXUS3.n3OriginalNotify = notify
 notify = function(title, message, duration)
-    n3PushNotification(title, message, n3NotificationLevelFromTitle(title), duration)
+    NEXUS3.n3PushNotification(title, message, NEXUS3.n3NotificationLevelFromTitle(title), duration)
     if NEXUS3.refreshNotifications then
         task.defer(NEXUS3.refreshNotifications)
     end
-    return n3OriginalNotify(title, message, duration)
+    return NEXUS3.n3OriginalNotify(title, message, duration)
 end
 
-local function n3MarkNotificationRead(notificationId)
+NEXUS3.n3MarkNotificationRead = function(notificationId)
     for _, item in ipairs(NEXUS3.notifications) do
         if item.id == notificationId then
             item.read = true
@@ -3734,7 +3734,7 @@ local function n3MarkNotificationRead(notificationId)
     return false
 end
 
-local function n3UnreadNotifications()
+NEXUS3.n3UnreadNotifications = function()
     local count = 0
     for _, item in ipairs(NEXUS3.notifications) do
         if not item.read then
@@ -3744,7 +3744,7 @@ local function n3UnreadNotifications()
     return count
 end
 
-local function n3ClearNotifications(filterLevel)
+NEXUS3.n3ClearNotifications = function(filterLevel)
     if not filterLevel or filterLevel == "ALL" then
         table.clear(NEXUS3.notifications)
         return
@@ -3756,8 +3756,8 @@ local function n3ClearNotifications(filterLevel)
     end
 end
 
-local function n3NotificationLevelFromTitle(title)
-    local normalized = string.lower(n3Text(title))
+NEXUS3.n3NotificationLevelFromTitle = function(title)
+    local normalized = string.lower(NEXUS3.n3Text(title))
     if normalized:find("error", 1, true) or normalized:find("fall", 1, true) then
         return "ERROR"
     end
@@ -3767,8 +3767,8 @@ local function n3NotificationLevelFromTitle(title)
     return "INFO"
 end
 
-local function n3RefreshNotificationCenter(holder, filter)
-    n3ClearGuiList(holder, true)
+NEXUS3.n3RefreshNotificationCenter = function(holder, filter)
+    NEXUS3.n3ClearGuiList(holder, true)
     local count = 0
     for _, item in ipairs(NEXUS3.notifications) do
         if filter == "ALL" or item.level == filter then
@@ -3799,60 +3799,60 @@ local function n3RefreshNotificationCenter(holder, filter)
             stamp.Position = UDim2.new(0, 11, 1, -16)
             stamp.Size = UDim2.new(1, -20, 0, 12)
             track(row.MouseButton1Click:Connect(function()
-                n3MarkNotificationRead(item.id)
+                NEXUS3.n3MarkNotificationRead(item.id)
                 row.BackgroundColor3 = COLORS.panel2
             end))
         end
     end
     if count == 0 then
-        local empty = label(holder, n3L("noNotifications"), 9, COLORS.muted)
+        local empty = label(holder, NEXUS3.n3L("noNotifications"), 9, COLORS.muted)
         empty.Size = UDim2.new(1, 0, 0, 30)
     end
 end
 
-local function n3GetFavorites()
+NEXUS3.n3GetFavorites = function()
     if type(Config.favorites) ~= "table" then
         Config.favorites = {}
     end
     return Config.favorites
 end
 
-local function n3PersistFavorites()
-    if not n3EnsureDirectory("NEXUS") then
+NEXUS3.n3PersistFavorites = function()
+    if not NEXUS3.n3EnsureDirectory("NEXUS") then
         return false
     end
-    return n3WriteJson("NEXUS/favorites.json", {
-        favorites = n3GetFavorites(),
-        updatedAt = n3Timestamp(),
+    return NEXUS3.n3WriteJson("NEXUS/favorites.json", {
+        favorites = NEXUS3.n3GetFavorites(),
+        updatedAt = NEXUS3.n3Timestamp(),
     })
 end
 
-local function n3LoadFavorites()
-    local stored = n3ReadJson("NEXUS/favorites.json")
+NEXUS3.n3LoadFavorites = function()
+    local stored = NEXUS3.n3ReadJson("NEXUS/favorites.json")
     if type(stored) == "table" and type(stored.favorites) == "table" then
         Config.favorites = stored.favorites
     end
 end
 
-local function n3IsFavorite(commandName)
-    return n3ArrayContains(n3GetFavorites(), commandName)
+NEXUS3.n3IsFavorite = function(commandName)
+    return NEXUS3.n3ArrayContains(NEXUS3.n3GetFavorites(), commandName)
 end
 
-local function n3ToggleFavorite(commandName)
-    local favorites = n3GetFavorites()
+NEXUS3.n3ToggleFavorite = function(commandName)
+    local favorites = NEXUS3.n3GetFavorites()
     local selected
-    if n3IsFavorite(commandName) then
-        n3ArrayRemove(favorites, commandName)
+    if NEXUS3.n3IsFavorite(commandName) then
+        NEXUS3.n3ArrayRemove(favorites, commandName)
         selected = false
     else
         table.insert(favorites, commandName)
         selected = true
     end
-    n3PersistFavorites()
+    NEXUS3.n3PersistFavorites()
     return selected
 end
 
-local function n3FindCommand(commandName)
+NEXUS3.n3FindCommand = function(commandName)
     for _, command in ipairs(NEXUS2.commands) do
         if command.name == commandName then
             return command
@@ -3861,27 +3861,27 @@ local function n3FindCommand(commandName)
     return nil
 end
 
-local function n3RunCommand(command)
+NEXUS3.n3RunCommand = function(command)
     if not command then
         return false, "Comando no encontrado."
     end
     if type(command.action) ~= "function" then
         return false, "El comando no tiene una acción válida."
     end
-    local ok, err = n3SafeCall("Command/" .. command.name, command.action)
+    local ok, err = NEXUS3.n3SafeCall("Command/" .. command.name, command.action)
     if not ok then
         return false, err
     end
-    n3PushLog("INFO", "Command Center", command.name)
+    NEXUS3.n3PushLog("INFO", "Command Center", command.name)
     return true
 end
 
-local function n3RenderCommandResults(holder, query, favoritesOnly)
-    n3ClearGuiList(holder, true)
+NEXUS3.n3RenderCommandResults = function(holder, query, favoritesOnly)
+    NEXUS3.n3ClearGuiList(holder, true)
     local normalized = normalizeSearch(query or "")
     local rendered = 0
     for _, command in ipairs(NEXUS2.commands) do
-        local isFav = n3IsFavorite(command.name)
+        local isFav = NEXUS3.n3IsFavorite(command.name)
         local searchable = command.name .. " " .. command.category .. " " .. command.description .. " " .. table.concat(command.keywords or {}, " ")
         local matches = normalized == "" or containsText(normalizeSearch(searchable), normalized)
         local include = matches and (not favoritesOnly or isFav)
@@ -3924,7 +3924,7 @@ local function n3RenderCommandResults(holder, query, favoritesOnly)
             }, row)
             corner(run, 7)
             track(favorite.MouseButton1Click:Connect(function()
-                local newState = n3ToggleFavorite(command.name)
+                local newState = NEXUS3.n3ToggleFavorite(command.name)
                 favorite.Text = newState and "★" or "☆"
                 favorite.TextColor3 = newState and getAccent() or COLORS.muted
                 if favoritesOnly and not newState then
@@ -3932,24 +3932,24 @@ local function n3RenderCommandResults(holder, query, favoritesOnly)
                 end
             end))
             track(run.MouseButton1Click:Connect(function()
-                local ok, err = n3RunCommand(command)
-                notify("Command Center", ok and n3L("commandRun") or n3L("commandFailed") .. " " .. n3Text(err), 3)
+                local ok, err = NEXUS3.n3RunCommand(command)
+                notify("Command Center", ok and NEXUS3.n3L("commandRun") or NEXUS3.n3L("commandFailed") .. " " .. NEXUS3.n3Text(err), 3)
             end))
         end
     end
     if rendered == 0 then
-        local empty = label(holder, normalized == "" and n3L("noFavorites") or n3L("noResults"), 9, COLORS.muted)
+        local empty = label(holder, normalized == "" and NEXUS3.n3L("noFavorites") or NEXUS3.n3L("noResults"), 9, COLORS.muted)
         empty.Size = UDim2.new(1, 0, 0, 28)
     end
 end
 
-local function n3BuildCommandCenter()
-    local page = n3CreatePage("Command Center", "commandCenter", "Busca funciones, fija favoritos y ejecuta herramientas permitidas.")
+NEXUS3.n3BuildCommandCenter = function()
+    local page = NEXUS3.n3CreatePage("Command Center", "commandCenter", "Busca funciones, fija favoritos y ejecuta herramientas permitidas.")
     local searchBox = create("TextBox", {
         BackgroundColor3 = COLORS.panel2,
         BorderSizePixel = 0,
         ClearTextOnFocus = false,
-        PlaceholderText = n3L("search"),
+        PlaceholderText = NEXUS3.n3L("search"),
         Text = "",
         TextColor3 = COLORS.text,
         PlaceholderColor3 = COLORS.muted,
@@ -3963,16 +3963,16 @@ local function n3BuildCommandCenter()
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, 32),
     }, page)
-    local allFilter = button(filters, n3L("allCommands"), nil, 29)
+    local allFilter = button(filters, NEXUS3.n3L("allCommands"), nil, 29)
     allFilter.Size = UDim2.new(0.5, -4, 1, 0)
     allFilter.Position = UDim2.new(0, 0, 0, 0)
-    local favoritesFilter = button(filters, n3L("favorites"), nil, 29)
+    local favoritesFilter = button(filters, NEXUS3.n3L("favorites"), nil, 29)
     favoritesFilter.Size = UDim2.new(0.5, -4, 1, 0)
     favoritesFilter.Position = UDim2.new(0.5, 4, 0, 0)
-    local results, resultsLayout = n3CreateScroll(page, 240)
+    local results, resultsLayout = NEXUS3.n3CreateScroll(page, 240)
     local favoritesOnly = false
     local function refresh()
-        n3RenderCommandResults(results, searchBox.Text, favoritesOnly)
+        NEXUS3.n3RenderCommandResults(results, searchBox.Text, favoritesOnly)
     end
     track(searchBox:GetPropertyChangedSignal("Text"):Connect(refresh))
     track(allFilter.MouseButton1Click:Connect(function()
@@ -3990,7 +3990,7 @@ local function n3BuildCommandCenter()
     allFilter.BackgroundColor3 = getAccent()
     NEXUS3.refreshCommands = refresh
     addAction(page, "Exportar favoritos", "Copia los comandos favoritos como JSON.", "Exportar", function()
-        local encoded = n3Encode(n3GetFavorites())
+        local encoded = NEXUS3.n3Encode(NEXUS3.n3GetFavorites())
         if encoded and type(setclipboard) == "function" then
             pcall(setclipboard, encoded)
             notify("Favorites", "Favoritos copiados.")
@@ -4002,8 +4002,8 @@ local function n3BuildCommandCenter()
     return page
 end
 
-local function n3BuildNotificationPage()
-    local page = n3CreatePage("Notification Center", "notifications", "Historial local de alertas y eventos.")
+NEXUS3.n3BuildNotificationPage = function()
+    local page = NEXUS3.n3CreatePage("Notification Center", "notifications", "Historial local de alertas y eventos.")
     local filterHolder = create("Frame", {
         BackgroundTransparency = 1,
         Size = UDim2.new(1, 0, 0, 31),
@@ -4013,7 +4013,7 @@ local function n3BuildNotificationPage()
         Padding = UDim.new(0, 5),
         SortOrder = Enum.SortOrder.LayoutOrder,
     }, filterHolder)
-    local list, listLayout = n3CreateScroll(page, 235)
+    local list, listLayout = NEXUS3.n3CreateScroll(page, 235)
     local selectedFilter = "ALL"
     local filterNames = {"ALL", "INFO", "WARNING", "ERROR"}
     for _, filterName in ipairs(filterNames) do
@@ -4035,27 +4035,27 @@ local function n3BuildNotificationPage()
                     sibling.BackgroundColor3 = sibling == filterButton and getAccent() or COLORS.panel2
                 end
             end
-            n3RefreshNotificationCenter(list, selectedFilter)
+            NEXUS3.n3RefreshNotificationCenter(list, selectedFilter)
         end))
     end
     addAction(page, "Marcar todo como leído", "Actualiza el estado de todas las notificaciones.", "Marcar", function()
         for _, item in ipairs(NEXUS3.notifications) do
             item.read = true
         end
-        n3RefreshNotificationCenter(list, selectedFilter)
+        NEXUS3.n3RefreshNotificationCenter(list, selectedFilter)
     end)
     addAction(page, "Limpiar historial", "Elimina las notificaciones de esta sesión.", "Limpiar", function()
-        n3ClearNotifications("ALL")
-        n3RefreshNotificationCenter(list, selectedFilter)
+        NEXUS3.n3ClearNotifications("ALL")
+        NEXUS3.n3RefreshNotificationCenter(list, selectedFilter)
     end)
-    n3RefreshNotificationCenter(list, selectedFilter)
+    NEXUS3.n3RefreshNotificationCenter(list, selectedFilter)
     NEXUS3.refreshNotifications = function()
-        n3RefreshNotificationCenter(list, selectedFilter)
+        NEXUS3.n3RefreshNotificationCenter(list, selectedFilter)
     end
     return page
 end
 
-local function n3CreateGraph(parent, titleText, key, suffix, maxValue)
+NEXUS3.n3CreateGraph = function(parent, titleText, key, suffix, maxValue)
     local graphCard = card(parent, 112)
     local title = label(graphCard, titleText, 9, COLORS.muted, Enum.Font.GothamSemibold)
     title.Size = UDim2.new(1, 0, 0, 15)
@@ -4090,7 +4090,7 @@ local function n3CreateGraph(parent, titleText, key, suffix, maxValue)
         end
         local current = available[#available]
         currentValue.Text = current and (string.format("%.0f", current) .. (suffix or "")) or "--"
-        local ceiling = maxValue or math.max(1, n3SeriesMaximum(key) or 1)
+        local ceiling = maxValue or math.max(1, NEXUS3.n3SeriesMaximum(key) or 1)
         for index, bar in ipairs(bars) do
             local value = available[math.max(1, #available - #bars + index)] or 0
             local ratio = math.clamp(value / ceiling, 0.025, 1)
@@ -4106,22 +4106,22 @@ local function n3CreateGraph(parent, titleText, key, suffix, maxValue)
     }
 end
 
-local function n3BuildPerformancePage()
-    local page = n3CreatePage("Performance Monitor", "performance", "Métricas disponibles en el cliente. Algunas dependen de Roblox y del executor.")
-    local grid = n3BuildMetricGrid(page, 2)
-    local fpsMetric = n3AddValueCard(grid, "FPS", "--", "◷")
-    local pingMetric = n3AddValueCard(grid, "PING", "--", "⇄")
-    local memoryMetric = n3AddValueCard(grid, "MEMORY", "--", "▤")
-    local uptimeMetric = n3AddValueCard(grid, "UPTIME", "--", "◴")
+NEXUS3.n3BuildPerformancePage = function()
+    local page = NEXUS3.n3CreatePage("Performance Monitor", "performance", "Métricas disponibles en el cliente. Algunas dependen de Roblox y del executor.")
+    local grid = NEXUS3.n3BuildMetricGrid(page, 2)
+    local fpsMetric = NEXUS3.n3AddValueCard(grid, "FPS", "--", "◷")
+    local pingMetric = NEXUS3.n3AddValueCard(grid, "PING", "--", "⇄")
+    local memoryMetric = NEXUS3.n3AddValueCard(grid, "MEMORY", "--", "▤")
+    local uptimeMetric = NEXUS3.n3AddValueCard(grid, "UPTIME", "--", "◴")
     local averageCard = card(page, 60)
     local averageLabel = label(averageCard, "AVERAGES", 8, COLORS.muted, Enum.Font.GothamSemibold)
     averageLabel.Size = UDim2.new(1, 0, 0, 14)
     local averageValue = label(averageCard, "FPS avg: --     Ping avg: --", 9, COLORS.text)
     averageValue.Position = UDim2.fromOffset(0, 22)
     averageValue.Size = UDim2.new(1, 0, 0, 20)
-    local fpsGraph = n3CreateGraph(page, "FPS HISTORY", "fps", " FPS", 120)
-    local pingGraph = n3CreateGraph(page, "PING HISTORY", "ping", " ms", 250)
-    local memoryGraph = n3CreateGraph(page, "MEMORY HISTORY", "memory", " MB", 1500)
+    local fpsGraph = NEXUS3.n3CreateGraph(page, "FPS HISTORY", "fps", " FPS", 120)
+    local pingGraph = NEXUS3.n3CreateGraph(page, "PING HISTORY", "ping", " ms", 250)
+    local memoryGraph = NEXUS3.n3CreateGraph(page, "MEMORY HISTORY", "memory", " MB", 1500)
     local playerCard = card(page, 76)
     local playerTitle = label(playerCard, "PLAYER STATE", 8, COLORS.muted, Enum.Font.GothamSemibold)
     playerTitle.Size = UDim2.new(1, 0, 0, 15)
@@ -4132,18 +4132,18 @@ local function n3BuildPerformancePage()
     coordinates.Position = UDim2.fromOffset(0, 43)
     coordinates.Size = UDim2.new(1, 0, 0, 17)
     local function refresh()
-        local current = n3CurrentStats()
+        local current = NEXUS3.n3CurrentStats()
         fpsMetric.value.Text = tostring(current.fps)
         pingMetric.value.Text = current.ping and (tostring(math.floor(current.ping + 0.5)) .. " ms") or "--"
         memoryMetric.value.Text = current.memory and (string.format("%.0f MB", current.memory)) or "--"
-        uptimeMetric.value.Text = n3FormatDuration(current.uptime)
-        local averageFps = n3SeriesAverage("fps")
-        local averagePing = n3SeriesAverage("ping")
+        uptimeMetric.value.Text = NEXUS3.n3FormatDuration(current.uptime)
+        local averageFps = NEXUS3.n3SeriesAverage("fps")
+        local averagePing = NEXUS3.n3SeriesAverage("ping")
         averageValue.Text = "FPS avg: " .. (averageFps and string.format("%.1f", averageFps) or "--") .. "     Ping avg: " .. (averagePing and string.format("%.0f ms", averagePing) or "--")
         fpsGraph.update(NEXUS3.samples)
         pingGraph.update(NEXUS3.samples)
         memoryGraph.update(NEXUS3.samples)
-        local state = n3GetPlayerState()
+        local state = NEXUS3.n3GetPlayerState()
         playerStateLabel.Text = "Health: " .. (state.health and string.format("%.0f / %.0f", state.health, state.maxHealth) or "--") .. "  |  Speed: " .. (state.moveSpeed and string.format("%.1f", state.moveSpeed) or "--")
         if state.position then
             coordinates.Text = string.format("Position: %.1f, %.1f, %.1f", state.position.X, state.position.Y, state.position.Z)
@@ -4161,8 +4161,8 @@ local function n3BuildPerformancePage()
     return page
 end
 
-local function n3BuildDashboardPage()
-    local page = n3CreatePage("NEXUS Dashboard", "dashboard", "Resumen de estado y accesos a tus herramientas.")
+NEXUS3.n3BuildDashboardPage = function()
+    local page = NEXUS3.n3CreatePage("NEXUS Dashboard", "dashboard", "Resumen de estado y accesos a tus herramientas.")
     local hero = card(page, 78)
     local brand = label(hero, "NEXUS  /  CONTROL SUITE", 14, COLORS.text, Enum.Font.GothamBold)
     brand.Size = UDim2.new(1, 0, 0, 23)
@@ -4172,11 +4172,11 @@ local function n3BuildDashboardPage()
     local status = label(hero, NEXUS3.safeMode and "SAFE MODE ACTIVE" or "SYSTEM READY", 8, NEXUS3.safeMode and COLORS.warning or COLORS.success, Enum.Font.GothamSemibold)
     status.Position = UDim2.fromOffset(0, 50)
     status.Size = UDim2.new(1, 0, 0, 14)
-    local grid = n3BuildMetricGrid(page, 2)
-    local fps = n3AddValueCard(grid, "FPS", "--", "◷")
-    local ping = n3AddValueCard(grid, "PING", "--", "⇄")
-    local uptime = n3AddValueCard(grid, "SESSION", "--", "◴")
-    local unread = n3AddValueCard(grid, "UNREAD", "0", "●")
+    local grid = NEXUS3.n3BuildMetricGrid(page, 2)
+    local fps = NEXUS3.n3AddValueCard(grid, "FPS", "--", "◷")
+    local ping = NEXUS3.n3AddValueCard(grid, "PING", "--", "⇄")
+    local uptime = NEXUS3.n3AddValueCard(grid, "SESSION", "--", "◴")
+    local unread = NEXUS3.n3AddValueCard(grid, "UNREAD", "0", "●")
     local place = card(page, 62)
     local placeName = label(place, "EXPERIENCE", 8, COLORS.muted, Enum.Font.GothamSemibold)
     placeName.Size = UDim2.new(1, 0, 0, 14)
@@ -4210,11 +4210,11 @@ local function n3BuildDashboardPage()
         end))
     end
     local function refresh()
-        local current = n3CurrentStats()
+        local current = NEXUS3.n3CurrentStats()
         fps.value.Text = tostring(current.fps)
         ping.value.Text = current.ping and (tostring(math.floor(current.ping + 0.5)) .. " ms") or "--"
-        uptime.value.Text = n3FormatDuration(current.uptime)
-        unread.value.Text = tostring(n3UnreadNotifications())
+        uptime.value.Text = NEXUS3.n3FormatDuration(current.uptime)
+        unread.value.Text = tostring(NEXUS3.n3UnreadNotifications())
         status.Text = NEXUS3.safeMode and "SAFE MODE ACTIVE" or "SYSTEM READY"
         status.TextColor3 = NEXUS3.safeMode and COLORS.warning or COLORS.success
     end
@@ -4223,7 +4223,7 @@ local function n3BuildDashboardPage()
     return page
 end
 
-local function n3ClampWindowPosition(position, size)
+NEXUS3.n3ClampWindowPosition = function(position, size)
     local camera = workspace.CurrentCamera
     if not camera then
         return position
@@ -4242,21 +4242,21 @@ local function n3ClampWindowPosition(position, size)
     return UDim2.fromOffset(x, y)
 end
 
-local function n3GetWorkspaceLayout(name)
+NEXUS3.n3GetWorkspaceLayout = function(name)
     if type(Config.workspaceLayouts) ~= "table" then
         Config.workspaceLayouts = {}
     end
     return Config.workspaceLayouts[name]
 end
 
-local function n3SetWorkspaceLayout(name, layout)
+NEXUS3.n3SetWorkspaceLayout = function(name, layout)
     if type(Config.workspaceLayouts) ~= "table" then
         Config.workspaceLayouts = {}
     end
-    Config.workspaceLayouts[name] = n3Copy(layout)
+    Config.workspaceLayouts[name] = NEXUS3.n3Copy(layout)
 end
 
-local function n3WindowLayoutSnapshot(window)
+NEXUS3.n3WindowLayoutSnapshot = function(window)
     return {
         xScale = window.root.Position.X.Scale,
         xOffset = window.root.Position.X.Offset,
@@ -4269,26 +4269,26 @@ local function n3WindowLayoutSnapshot(window)
     }
 end
 
-local function n3ApplyWindowLayout(window, layout)
+NEXUS3.n3ApplyWindowLayout = function(window, layout)
     if type(layout) ~= "table" then
         return false
     end
-    local width = n3Clamp(layout.width, 180, 720, window.defaultWidth)
-    local height = n3Clamp(layout.height, 120, 650, window.defaultHeight)
+    local width = NEXUS3.n3Clamp(layout.width, 180, 720, window.defaultWidth)
+    local height = NEXUS3.n3Clamp(layout.height, 120, 650, window.defaultHeight)
     window.root.Size = UDim2.fromOffset(width, height)
     window.root.Position = UDim2.new(
-        n3Clamp(layout.xScale, 0, 1, 0.5),
-        n3Clamp(layout.xOffset, -2000, 2000, 0),
-        n3Clamp(layout.yScale, 0, 1, 0.5),
-        n3Clamp(layout.yOffset, -2000, 2000, 0)
+        NEXUS3.n3Clamp(layout.xScale, 0, 1, 0.5),
+        NEXUS3.n3Clamp(layout.xOffset, -2000, 2000, 0),
+        NEXUS3.n3Clamp(layout.yScale, 0, 1, 0.5),
+        NEXUS3.n3Clamp(layout.yOffset, -2000, 2000, 0)
     )
-    window.root.Position = n3ClampWindowPosition(window.root.Position, window.root.Size)
+    window.root.Position = NEXUS3.n3ClampWindowPosition(window.root.Position, window.root.Size)
     window.root.Visible = layout.visible == true
     window.dock = layout.dock or "free"
     return true
 end
 
-local function n3DockWindow(window, side)
+NEXUS3.n3DockWindow = function(window, side)
     local camera = workspace.CurrentCamera
     if not camera then
         return false
@@ -4309,12 +4309,12 @@ local function n3DockWindow(window, side)
         window.dock = "free"
         return true
     end
-    window.root.Position = n3ClampWindowPosition(position, window.root.Size)
+    window.root.Position = NEXUS3.n3ClampWindowPosition(position, window.root.Size)
     window.dock = side
     return true
 end
 
-local function n3ChooseDock(window)
+NEXUS3.n3ChooseDock = function(window)
     local camera = workspace.CurrentCamera
     if not camera then
         return "free"
@@ -4330,9 +4330,9 @@ local function n3ChooseDock(window)
     return "free"
 end
 
-local n3RaiseWorkspaceWindow
+NEXUS3.n3RaiseWorkspaceWindow = nil
 
-local function n3CreateWorkspaceWindow(name, titleText, width, height, builder)
+NEXUS3.n3CreateWorkspaceWindow = function(name, titleText, width, height, builder)
     local existing = NEXUS3.workspaceWindows[name]
     if existing and existing.root and existing.root.Parent then
         existing.root.Visible = true
@@ -4418,7 +4418,7 @@ local function n3CreateWorkspaceWindow(name, titleText, width, height, builder)
     local dragInput
     track(header.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-            n3RaiseWorkspaceWindow(window)
+            NEXUS3.n3RaiseWorkspaceWindow(window)
             dragStart = input.Position
             originalPosition = root.Position
             dragInput = input
@@ -4428,7 +4428,7 @@ local function n3CreateWorkspaceWindow(name, titleText, width, height, builder)
     track(UserInputService.InputChanged:Connect(function(input)
         if window.busy and dragStart and (input == dragInput or input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
             local delta = input.Position - dragStart
-            root.Position = n3ClampWindowPosition(UDim2.new(
+            root.Position = NEXUS3.n3ClampWindowPosition(UDim2.new(
                 originalPosition.X.Scale,
                 originalPosition.X.Offset + delta.X,
                 originalPosition.Y.Scale,
@@ -4439,9 +4439,9 @@ local function n3CreateWorkspaceWindow(name, titleText, width, height, builder)
     track(UserInputService.InputEnded:Connect(function(input)
         if window.busy and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
             window.busy = false
-            window.dock = n3ChooseDock(window)
+            window.dock = NEXUS3.n3ChooseDock(window)
             if window.dock ~= "free" then
-                n3DockWindow(window, window.dock)
+                NEXUS3.n3DockWindow(window, window.dock)
             end
         end
     end))
@@ -4464,7 +4464,7 @@ local function n3CreateWorkspaceWindow(name, titleText, width, height, builder)
             local newWidth = math.clamp(originalSize.X.Offset + delta.X, 180, maxWidth)
             local newHeight = math.clamp(originalSize.Y.Offset + delta.Y, 120, maxHeight)
             root.Size = UDim2.fromOffset(newWidth, newHeight)
-            root.Position = n3ClampWindowPosition(root.Position, root.Size)
+            root.Position = NEXUS3.n3ClampWindowPosition(root.Position, root.Size)
         end
     end))
     track(UserInputService.InputEnded:Connect(function(input)
@@ -4473,37 +4473,37 @@ local function n3CreateWorkspaceWindow(name, titleText, width, height, builder)
         end
     end))
     if builder then
-        n3SafeCall("WorkspaceBuilder/" .. name, builder, body, window)
+        NEXUS3.n3SafeCall("WorkspaceBuilder/" .. name, builder, body, window)
     end
-    local saved = n3GetWorkspaceLayout(name)
+    local saved = NEXUS3.n3GetWorkspaceLayout(name)
     if saved then
-        n3ApplyWindowLayout(window, saved)
+        NEXUS3.n3ApplyWindowLayout(window, saved)
     end
     return window
 end
 
-local function n3SaveWorkspaceLayout()
+NEXUS3.n3SaveWorkspaceLayout = function()
     local savedCount = 0
     for name, window in pairs(NEXUS3.workspaceWindows) do
-        n3SetWorkspaceLayout(name, n3WindowLayoutSnapshot(window))
+        NEXUS3.n3SetWorkspaceLayout(name, NEXUS3.n3WindowLayoutSnapshot(window))
         savedCount += 1
     end
     local ok, err = saveConfig()
     return ok, savedCount, err
 end
 
-local function n3RestoreWorkspaceLayout()
+NEXUS3.n3RestoreWorkspaceLayout = function()
     local restored = 0
     for name, window in pairs(NEXUS3.workspaceWindows) do
-        local layout = n3GetWorkspaceLayout(name)
-        if layout and n3ApplyWindowLayout(window, layout) then
+        local layout = NEXUS3.n3GetWorkspaceLayout(name)
+        if layout and NEXUS3.n3ApplyWindowLayout(window, layout) then
             restored += 1
         end
     end
     return restored
 end
 
-local function n3ResetWorkspaceLayout()
+NEXUS3.n3ResetWorkspaceLayout = function()
     for _, window in pairs(NEXUS3.workspaceWindows) do
         window.root.Position = UDim2.fromScale(0.5, 0.5)
         window.root.Size = UDim2.fromOffset(window.defaultWidth, window.defaultHeight)
@@ -4514,7 +4514,7 @@ local function n3ResetWorkspaceLayout()
     return true
 end
 
-local function n3WindowQuickNotes(body)
+NEXUS3.n3WindowQuickNotes = function(body)
     local notes = create("TextBox", {
         BackgroundColor3 = COLORS.panel2,
         BorderSizePixel = 0,
@@ -4539,19 +4539,19 @@ local function n3WindowQuickNotes(body)
     end))
 end
 
-local function n3WindowSessionSummary(body)
+NEXUS3.n3WindowSessionSummary = function(body)
     local view = label(body, "", 9, COLORS.muted)
     view.Size = UDim2.fromScale(1, 1)
     view.TextYAlignment = Enum.TextYAlignment.Top
     local function refresh()
-        local state = n3GetPlayerState()
+        local state = NEXUS3.n3GetPlayerState()
         view.Text = table.concat({
             "PLAYER  " .. LocalPlayer.Name,
             "DISPLAY  " .. LocalPlayer.DisplayName,
             "USER ID  " .. tostring(LocalPlayer.UserId),
             "PLACE  " .. tostring(game.PlaceId),
             "JOB  " .. tostring(game.JobId),
-            "SESSION  " .. n3FormatDuration(n3GetSessionUptime()),
+            "SESSION  " .. NEXUS3.n3FormatDuration(NEXUS3.n3GetSessionUptime()),
             "HEALTH  " .. (state.health and string.format("%.0f / %.0f", state.health, state.maxHealth) or "--"),
             "SPEED  " .. (state.moveSpeed and string.format("%.1f", state.moveSpeed) or "--"),
             "POSITION  " .. (state.position and string.format("%.1f, %.1f, %.1f", state.position.X, state.position.Y, state.position.Z) or "--"),
@@ -4563,8 +4563,8 @@ local function n3WindowSessionSummary(body)
     refreshButton.Size = UDim2.fromOffset(80, 28)
 end
 
-local function n3WindowQuickSettings(body)
-    local scroll, layout = n3CreateScroll(body, 205)
+NEXUS3.n3WindowQuickSettings = function(body)
+    local scroll, layout = NEXUS3.n3CreateScroll(body, 205)
     section(scroll, "Quick settings", "Ajustes que puedes cambiar sin abrir una pestaña.")
     addToggle(scroll, "Notifications", "Avisos locales de NEXUS.", Config.notifications, function(value)
         Config.notifications = value
@@ -4583,7 +4583,7 @@ local function n3WindowQuickSettings(body)
     end)
 end
 
-local function n3WindowPerformance(body)
+NEXUS3.n3WindowPerformance = function(body)
     local fps = label(body, "FPS  --", 12, COLORS.text, Enum.Font.GothamSemibold)
     fps.Size = UDim2.new(1, 0, 0, 22)
     local ping = label(body, "PING  --", 10, COLORS.muted)
@@ -4596,20 +4596,20 @@ local function n3WindowPerformance(body)
     uptime.Position = UDim2.fromOffset(0, 73)
     uptime.Size = UDim2.new(1, 0, 0, 18)
     local function refresh()
-        local values = n3CurrentStats()
+        local values = NEXUS3.n3CurrentStats()
         fps.Text = "FPS  " .. tostring(values.fps)
         ping.Text = "PING  " .. (values.ping and string.format("%.0f ms", values.ping) or "--")
         memory.Text = "MEMORY  " .. (values.memory and string.format("%.0f MB", values.memory) or "--")
-        uptime.Text = "UPTIME  " .. n3FormatDuration(values.uptime)
+        uptime.Text = "UPTIME  " .. NEXUS3.n3FormatDuration(values.uptime)
     end
     refresh()
     NEXUS3.windowPerformanceRefresh = refresh
 end
 
-local function n3WindowNotifications(body)
-    local scroll, layout = n3CreateScroll(body, 190)
+NEXUS3.n3WindowNotifications = function(body)
+    local scroll, layout = NEXUS3.n3CreateScroll(body, 190)
     local function refresh()
-        n3RefreshNotificationCenter(scroll, "ALL")
+        NEXUS3.n3RefreshNotificationCenter(scroll, "ALL")
     end
     refresh()
     NEXUS3.refreshWindowNotifications = refresh
@@ -4618,7 +4618,7 @@ local function n3WindowNotifications(body)
     refreshButton.Size = UDim2.fromOffset(115, 25)
 end
 
-local function n3WindowCommandPalette(body)
+NEXUS3.n3WindowCommandPalette = function(body)
     local search = create("TextBox", {
         BackgroundColor3 = COLORS.panel2,
         BorderSizePixel = 0,
@@ -4633,23 +4633,23 @@ local function n3WindowCommandPalette(body)
     }, body)
     corner(search, 8)
     padding(search, 10, 10, 0, 0)
-    local scroll, layout = n3CreateScroll(body, 145)
+    local scroll, layout = NEXUS3.n3CreateScroll(body, 145)
     scroll.Position = UDim2.fromOffset(0, 43)
     local function refresh()
-        n3RenderCommandResults(scroll, search.Text, false)
+        NEXUS3.n3RenderCommandResults(scroll, search.Text, false)
     end
     track(search:GetPropertyChangedSignal("Text"):Connect(refresh))
     refresh()
 end
 
-local function n3CreateWorkspaceWindows()
+NEXUS3.n3CreateWorkspaceWindows = function()
     NEXUS3.workspaceFactories = {
         {
             name = "Notes",
             title = "Quick Notes",
             width = 280,
             height = 250,
-            builder = n3WindowQuickNotes,
+            builder = NEXUS3.n3WindowQuickNotes,
             description = "Bloc de notas local con guardado de sesión.",
         },
         {
@@ -4657,7 +4657,7 @@ local function n3CreateWorkspaceWindows()
             title = "Session Summary",
             width = 300,
             height = 230,
-            builder = n3WindowSessionSummary,
+            builder = NEXUS3.n3WindowSessionSummary,
             description = "Datos del jugador, experiencia y sesión.",
         },
         {
@@ -4665,7 +4665,7 @@ local function n3CreateWorkspaceWindows()
             title = "Quick Settings",
             width = 290,
             height = 295,
-            builder = n3WindowQuickSettings,
+            builder = NEXUS3.n3WindowQuickSettings,
             description = "Interruptores para opciones frecuentes.",
         },
         {
@@ -4673,7 +4673,7 @@ local function n3CreateWorkspaceWindows()
             title = "Performance Widget",
             width = 245,
             height = 175,
-            builder = n3WindowPerformance,
+            builder = NEXUS3.n3WindowPerformance,
             description = "FPS, ping, memoria y tiempo activo.",
         },
         {
@@ -4681,7 +4681,7 @@ local function n3CreateWorkspaceWindows()
             title = "Notification Inbox",
             width = 300,
             height = 270,
-            builder = n3WindowNotifications,
+            builder = NEXUS3.n3WindowNotifications,
             description = "Acceso rápido al historial de alertas.",
         },
         {
@@ -4689,16 +4689,16 @@ local function n3CreateWorkspaceWindows()
             title = "Command Palette",
             width = 310,
             height = 245,
-            builder = n3WindowCommandPalette,
+            builder = NEXUS3.n3WindowCommandPalette,
             description = "Buscador compacto de comandos.",
         },
     }
     for _, factory in ipairs(NEXUS3.workspaceFactories) do
-        n3CreateWorkspaceWindow(factory.name, factory.title, factory.width, factory.height, factory.builder)
+        NEXUS3.n3CreateWorkspaceWindow(factory.name, factory.title, factory.width, factory.height, factory.builder)
     end
 end
 
-n3RaiseWorkspaceWindow = function(window)
+NEXUS3.n3RaiseWorkspaceWindow = function(window)
     NEXUS3.zCounter += 1
     if NEXUS3.zCounter > 90 then
         NEXUS3.zCounter = 71
@@ -4720,12 +4720,12 @@ n3RaiseWorkspaceWindow = function(window)
     end
 end
 
-local function n3OpenWorkspaceWindow(name)
+NEXUS3.n3OpenWorkspaceWindow = function(name)
     local window = NEXUS3.workspaceWindows[name]
     if not window then
         return false, "No existe esa ventana."
     end
-    if not window.wasOpened and not n3GetWorkspaceLayout(name) then
+    if not window.wasOpened and not NEXUS3.n3GetWorkspaceLayout(name) then
         NEXUS3.openCount += 1
         local index = NEXUS3.openCount
         local offset = ((index - 1) % 5) * 28
@@ -4733,15 +4733,15 @@ local function n3OpenWorkspaceWindow(name)
             math.max(window.defaultWidth / 2 + 10, 90 + offset),
             math.max(window.defaultHeight / 2 + 10, 110 + offset)
         )
-        window.root.Position = n3ClampWindowPosition(window.root.Position, window.root.Size)
+        window.root.Position = NEXUS3.n3ClampWindowPosition(window.root.Position, window.root.Size)
     end
     window.wasOpened = true
     window.root.Visible = true
-    n3RaiseWorkspaceWindow(window)
+    NEXUS3.n3RaiseWorkspaceWindow(window)
     return true
 end
 
-local function n3ApplyWorkspacePreset(presetName)
+NEXUS3.n3ApplyWorkspacePreset = function(presetName)
     local camera = workspace.CurrentCamera
     if not camera then
         return false, "Camera unavailable."
@@ -4774,7 +4774,7 @@ local function n3ApplyWorkspacePreset(presetName)
         if window then
             window.root.Size = UDim2.fromOffset(definition.w, definition.h)
             window.root.Position = UDim2.fromOffset(viewport.X * definition.x, viewport.Y * definition.y)
-            window.root.Position = n3ClampWindowPosition(window.root.Position, window.root.Size)
+            window.root.Position = NEXUS3.n3ClampWindowPosition(window.root.Position, window.root.Size)
             window.root.Visible = true
             window.dock = "free"
             window.wasOpened = true
@@ -4784,8 +4784,8 @@ local function n3ApplyWorkspacePreset(presetName)
     return true
 end
 
-local function n3BuildWorkspacePage()
-    local page = n3CreatePage("Workspace", "workspace", n3L("workspaceDescription"))
+NEXUS3.n3BuildWorkspacePage = function()
+    local page = NEXUS3.n3CreatePage("Workspace", "workspace", NEXUS3.n3L("workspaceDescription"))
     local layoutCard = card(page, 76)
     local layoutTitle = label(layoutCard, "WORKSPACE LAYOUT", 8, COLORS.muted, Enum.Font.GothamSemibold)
     layoutTitle.Size = UDim2.new(1, 0, 0, 15)
@@ -4793,56 +4793,56 @@ local function n3BuildWorkspacePage()
     layoutDescription.Position = UDim2.fromOffset(0, 22)
     layoutDescription.Size = UDim2.new(1, 0, 0, 16)
     addAction(page, "Guardar distribución", "Guarda la disposición de las ventanas.", "Guardar", function()
-        local ok, count, err = n3SaveWorkspaceLayout()
-        notify("Workspace", ok and ("Guardadas " .. tostring(count) .. " ventanas.") or n3Text(err), 3)
+        local ok, count, err = NEXUS3.n3SaveWorkspaceLayout()
+        notify("Workspace", ok and ("Guardadas " .. tostring(count) .. " ventanas.") or NEXUS3.n3Text(err), 3)
     end)
     addAction(page, "Restaurar distribución", "Recupera la última distribución guardada.", "Restaurar", function()
-        local count = n3RestoreWorkspaceLayout()
-        notify("Workspace", n3L("layoutRestored") .. " " .. tostring(count), 3)
+        local count = NEXUS3.n3RestoreWorkspaceLayout()
+        notify("Workspace", NEXUS3.n3L("layoutRestored") .. " " .. tostring(count), 3)
     end)
     addAction(page, "Restablecer distribución", "Regresa las ventanas a su tamaño y posición inicial.", "Restablecer", function()
-        n3ResetWorkspaceLayout()
+        NEXUS3.n3ResetWorkspaceLayout()
         notify("Workspace", "Distribución restablecida.")
     end)
-    n3AddSectionDivider(page, "WORKSPACE PRESETS")
+    NEXUS3.n3AddSectionDivider(page, "WORKSPACE PRESETS")
     addAction(page, "Focus layout", "Solo monitor de rendimiento.", "Aplicar", function()
-        n3ApplyWorkspacePreset("Focus")
+        NEXUS3.n3ApplyWorkspacePreset("Focus")
     end)
     addAction(page, "Creator layout", "Notas, sesión y ajustes rápidos.", "Aplicar", function()
-        n3ApplyWorkspacePreset("Creator")
+        NEXUS3.n3ApplyWorkspacePreset("Creator")
     end)
     addAction(page, "Monitor layout", "Rendimiento, alertas y sesión.", "Aplicar", function()
-        n3ApplyWorkspacePreset("Monitor")
+        NEXUS3.n3ApplyWorkspacePreset("Monitor")
     end)
-    n3AddSectionDivider(page, n3L("workspaceWindows"))
+    NEXUS3.n3AddSectionDivider(page, NEXUS3.n3L("workspaceWindows"))
     for _, factory in ipairs(NEXUS3.workspaceFactories) do
-        n3CreateActionRow(page, factory.title, factory.description, n3L("open"), function()
-            n3OpenWorkspaceWindow(factory.name)
+        NEXUS3.n3CreateActionRow(page, factory.title, factory.description, NEXUS3.n3L("open"), function()
+            NEXUS3.n3OpenWorkspaceWindow(factory.name)
         end)
     end
     return page
 end
 
-local function n3BuildSessionPage()
-    local page = n3CreatePage("Session Manager", "sessions", "Historial local de visitas y duración de sesión.")
+NEXUS3.n3BuildSessionPage = function()
+    local page = NEXUS3.n3CreatePage("Session Manager", "sessions", "Historial local de visitas y duración de sesión.")
     local current = card(page, 91)
-    local currentTitle = label(current, n3L("sessionCurrent"), 9, COLORS.muted, Enum.Font.GothamSemibold)
+    local currentTitle = label(current, NEXUS3.n3L("sessionCurrent"), 9, COLORS.muted, Enum.Font.GothamSemibold)
     currentTitle.Size = UDim2.new(1, 0, 0, 16)
     local currentPlace = label(current, game.Name .. "  ·  " .. tostring(game.PlaceId), 10, COLORS.text)
     currentPlace.Position = UDim2.fromOffset(0, 24)
     currentPlace.Size = UDim2.new(1, 0, 0, 18)
-    local currentTime = label(current, n3FormatDuration(n3GetSessionUptime()), 13, getAccent(), Enum.Font.GothamSemibold)
+    local currentTime = label(current, NEXUS3.n3FormatDuration(NEXUS3.n3GetSessionUptime()), 13, getAccent(), Enum.Font.GothamSemibold)
     currentTime.Position = UDim2.fromOffset(0, 49)
     currentTime.Size = UDim2.new(1, 0, 0, 22)
-    local history, historyLayout = n3CreateScroll(page, 230)
+    local history, historyLayout = NEXUS3.n3CreateScroll(page, 230)
     local function refresh()
-        currentTime.Text = n3FormatDuration(n3GetSessionUptime())
-        n3ClearGuiList(history, true)
+        currentTime.Text = NEXUS3.n3FormatDuration(NEXUS3.n3GetSessionUptime())
+        NEXUS3.n3ClearGuiList(history, true)
         for index = #NEXUS3.sessions, 1, -1 do
             local item = NEXUS3.sessions[index]
-            local title = n3Text(item.placeName, "Unknown experience")
-            local duration = n3FormatDuration(item.durationSeconds or 0)
-            local status = n3Text(item.status, "unknown")
+            local title = NEXUS3.n3Text(item.placeName, "Unknown experience")
+            local duration = NEXUS3.n3FormatDuration(item.durationSeconds or 0)
+            local status = NEXUS3.n3Text(item.status, "unknown")
             local row = create("Frame", {
                 BackgroundColor3 = COLORS.panel2,
                 BorderSizePixel = 0,
@@ -4857,12 +4857,12 @@ local function n3BuildSessionPage()
             details.Size = UDim2.new(1, -20, 0, 16)
         end
         if #NEXUS3.sessions == 0 then
-            local empty = label(history, n3L("noSessions"), 9, COLORS.muted)
+            local empty = label(history, NEXUS3.n3L("noSessions"), 9, COLORS.muted)
             empty.Size = UDim2.new(1, 0, 0, 28)
         end
     end
     addAction(page, "Exportar historial", "Copia las sesiones guardadas como JSON.", "Exportar", function()
-        local encoded = n3Encode({sessions = NEXUS3.sessions})
+        local encoded = NEXUS3.n3Encode({sessions = NEXUS3.sessions})
         if encoded and type(setclipboard) == "function" then
             pcall(setclipboard, encoded)
             notify("Sessions", "Historial copiado.")
@@ -4872,55 +4872,55 @@ local function n3BuildSessionPage()
     end)
     addAction(page, "Limpiar historial", "Elimina el historial de sesiones guardado.", "Limpiar", function()
         table.clear(NEXUS3.sessions)
-        n3PersistSessionHistory()
+        NEXUS3.n3PersistSessionHistory()
         refresh()
     end)
     refresh()
     NEXUS3.refreshSessions = refresh
     NEXUS3.refreshSessionClock = function()
-        currentTime.Text = n3FormatDuration(n3GetSessionUptime())
+        currentTime.Text = NEXUS3.n3FormatDuration(NEXUS3.n3GetSessionUptime())
     end
     return page
 end
 
-local function n3BuildRecoveryPage()
-    local page = n3CreatePage("Recovery Center", "recovery", "Respalda ajustes y recupera configuraciones compatibles.")
+NEXUS3.n3BuildRecoveryPage = function()
+    local page = NEXUS3.n3CreatePage("Recovery Center", "recovery", "Respalda ajustes y recupera configuraciones compatibles.")
     local state = card(page, 72)
     local stateTitle = label(state, "RECOVERY STATUS", 8, COLORS.muted, Enum.Font.GothamSemibold)
     stateTitle.Size = UDim2.new(1, 0, 0, 15)
     local stateText = label(state, NEXUS3.safeMode and "Safe Mode: ON" or "Safe Mode: OFF", 11, NEXUS3.safeMode and COLORS.warning or COLORS.success)
     stateText.Position = UDim2.fromOffset(0, 24)
     stateText.Size = UDim2.new(1, 0, 0, 20)
-    addToggle(page, n3L("safeMode"), "Pausa módulos visuales opcionales al activarse.", NEXUS3.safeMode, function(enabled)
-        n3SetSafeMode(enabled)
+    addToggle(page, NEXUS3.n3L("safeMode"), "Pausa módulos visuales opcionales al activarse.", NEXUS3.safeMode, function(enabled)
+        NEXUS3.n3SetSafeMode(enabled)
         stateText.Text = enabled and "Safe Mode: ON" or "Safe Mode: OFF"
         stateText.TextColor3 = enabled and COLORS.warning or COLORS.success
     end)
     addAction(page, "Crear respaldo", "Genera una copia independiente de tus ajustes actuales.", "Crear", function()
-        local ok, result = n3BackupCurrentConfig()
-        notify("Recovery", ok and (n3L("backupCreated") .. " " .. result) or n3Text(result), 4)
+        local ok, result = NEXUS3.n3BackupCurrentConfig()
+        notify("Recovery", ok and (NEXUS3.n3L("backupCreated") .. " " .. result) or NEXUS3.n3Text(result), 4)
     end)
     addAction(page, "Cargar perfil de esta experiencia", "Restaura solo los ajustes asociados al PlaceId actual.", "Cargar", function()
-        local ok, result = n3LoadPlaceProfile()
-        notify("Recovery", ok and ("Perfil cargado: " .. n3Text(result)) or n3Text(result), 4)
+        local ok, result = NEXUS3.n3LoadPlaceProfile()
+        notify("Recovery", ok and ("Perfil cargado: " .. NEXUS3.n3Text(result)) or NEXUS3.n3Text(result), 4)
     end)
     addAction(page, "Guardar perfil de esta experiencia", "Guarda una configuración independiente para este juego.", "Guardar", function()
-        local ok, err = n3SavePlaceProfile()
-        notify("Recovery", ok and "Perfil de experiencia guardado." or n3Text(err), 4)
+        local ok, err = NEXUS3.n3SavePlaceProfile()
+        notify("Recovery", ok and "Perfil de experiencia guardado." or NEXUS3.n3Text(err), 4)
     end)
     local backupCard = card(page, 164)
     local backupTitle = label(backupCard, "AVAILABLE BACKUPS", 8, COLORS.muted, Enum.Font.GothamSemibold)
     backupTitle.Size = UDim2.new(1, 0, 0, 16)
-    local backupScroll, backupLayout = n3CreateScroll(backupCard, 128)
+    local backupScroll, backupLayout = NEXUS3.n3CreateScroll(backupCard, 128)
     backupScroll.Position = UDim2.fromOffset(0, 24)
     local function refreshBackups()
-        n3ClearGuiList(backupScroll, true)
-        local files = n3ListBackups()
+        NEXUS3.n3ClearGuiList(backupScroll, true)
+        local files = NEXUS3.n3ListBackups()
         for _, path in ipairs(files) do
-            local fileName = n3Text(path):match("([^/]+)$") or path
-            n3CreateActionRow(backupScroll, fileName, "Respaldo local", "Restaurar", function()
-                local ok, err = n3RestoreBackup(path)
-                notify("Recovery", ok and n3L("backupRestored") or n3Text(err), 4)
+            local fileName = NEXUS3.n3Text(path):match("([^/]+)$") or path
+            NEXUS3.n3CreateActionRow(backupScroll, fileName, "Respaldo local", "Restaurar", function()
+                local ok, err = NEXUS3.n3RestoreBackup(path)
+                notify("Recovery", ok and NEXUS3.n3L("backupRestored") or NEXUS3.n3Text(err), 4)
             end)
         end
         if #files == 0 then
@@ -4930,22 +4930,22 @@ local function n3BuildRecoveryPage()
     end
     addAction(page, "Actualizar respaldos", "Vuelve a leer la carpeta de copias de seguridad.", "Actualizar", refreshBackups)
     addAction(page, "Exportar configuración", "Copia un paquete JSON portable.", "Exportar", function()
-        local encoded, err = n3ExportCurrentSettings()
+        local encoded, err = NEXUS3.n3ExportCurrentSettings()
         if encoded and type(setclipboard) == "function" then
             local ok = pcall(setclipboard, encoded)
             notify("Recovery", ok and "Paquete copiado." or "No se pudo copiar.")
         else
-            notify("Recovery", n3Text(err or "Portapapeles no disponible."))
+            notify("Recovery", NEXUS3.n3Text(err or "Portapapeles no disponible."))
         end
     end)
     refreshBackups()
     return page
 end
 
-local n3ApplyThemeToWorkspace
+NEXUS3.n3ApplyThemeToWorkspace = nil
 
-local function n3BuildAppearancePage()
-    local page = n3CreatePage("Appearance Studio", "appearance", "Ajusta acento, transparencia, escala y presets de interfaz.")
+NEXUS3.n3BuildAppearancePage = function()
+    local page = NEXUS3.n3CreatePage("Appearance Studio", "appearance", "Ajusta acento, transparencia, escala y presets de interfaz.")
     local previewCard = card(page, 68)
     local swatch = create("Frame", {
         BackgroundColor3 = getAccent(),
@@ -5045,7 +5045,7 @@ local function n3BuildAppearancePage()
         local color = Color3.fromHSV(hue, saturation, brightness)
         Config.accent = colorToArray(color)
         updateTheme()
-        n3ApplyThemeToWorkspace()
+        NEXUS3.n3ApplyThemeToWorkspace()
         swatch.BackgroundColor3 = color
         centerLabel.TextColor3 = color
         currentHex.Text = rgbToHex(color)
@@ -5122,7 +5122,7 @@ local function n3BuildAppearancePage()
         Main.BackgroundTransparency = value
         Content.BackgroundTransparency = value
         Sidebar.BackgroundTransparency = value
-        n3ApplyThemeToWorkspace()
+        NEXUS3.n3ApplyThemeToWorkspace()
     end, "")
     addSlider(page, "Window scale", 0.65, 1.1, Config.windowScale or 1, function(value)
         Config.windowScale = value
@@ -5157,13 +5157,13 @@ local function n3BuildAppearancePage()
         end))
     end
     addAction(page, "Export theme", "Copia el tema actual en JSON.", "Export", function()
-        local data = n3Encode({
+        local data = NEXUS3.n3Encode({
             product = APP_NAME,
             type = "theme",
             accent = Config.accent,
             transparency = Config.themeTransparency,
             scale = Config.windowScale,
-            exportedAt = n3Timestamp(),
+            exportedAt = NEXUS3.n3Timestamp(),
         })
         if data and type(setclipboard) == "function" then
             pcall(setclipboard, data)
@@ -5191,40 +5191,40 @@ local function n3BuildAppearancePage()
     corner(themeImport, 8)
     padding(themeImport, 9, 9, 7, 7)
     addAction(page, "Import theme JSON", "Valida un tema exportado previamente.", "Import", function()
-        local data, err = n3SafeDecode(themeImport.Text)
+        local data, err = NEXUS3.n3SafeDecode(themeImport.Text)
         if not data or data.product ~= APP_NAME or data.type ~= "theme" then
-            notify("Appearance", n3Text(err or "El JSON no es un tema NEXUS."), 3)
+            notify("Appearance", NEXUS3.n3Text(err or "El JSON no es un tema NEXUS."), 3)
             return
         end
         local newColor = arrayToColor(data.accent)
         hue, saturation, brightness = newColor:ToHSV()
-        Config.themeTransparency = n3Clamp(data.transparency, 0, 0.55, Config.themeTransparency or 0)
-        Config.windowScale = n3Clamp(data.scale, 0.65, 1.1, Config.windowScale or 1)
+        Config.themeTransparency = NEXUS3.n3Clamp(data.transparency, 0, 0.55, Config.themeTransparency or 0)
+        Config.windowScale = NEXUS3.n3Clamp(data.scale, 0.65, 1.1, Config.windowScale or 1)
         commitColor()
         Main.BackgroundTransparency = Config.themeTransparency
         Content.BackgroundTransparency = Config.themeTransparency
         Sidebar.BackgroundTransparency = Config.themeTransparency
         Scale.Scale = math.clamp(NEXUS3.deviceScale * Config.windowScale, 0.45, 1.1)
-        n3ApplyThemeToWorkspace()
-        notify("Appearance", n3L("themeApplied"), 3)
+        NEXUS3.n3ApplyThemeToWorkspace()
+        notify("Appearance", NEXUS3.n3L("themeApplied"), 3)
     end)
     addAction(page, "Save appearance", "Guarda el tema en el perfil actual.", "Save", function()
         local ok, err = saveConfig()
-        notify("Appearance", ok and "Appearance saved." or n3Text(err), 3)
+        notify("Appearance", ok and "Appearance saved." or NEXUS3.n3Text(err), 3)
     end)
     commitColor()
     return page
 end
 
-local function n3BuildLanguagePage()
-    local page = n3CreatePage("Language", "language", "Selecciona el idioma de las nuevas herramientas de NEXUS.")
+NEXUS3.n3BuildLanguagePage = function()
+    local page = NEXUS3.n3CreatePage("Language", "language", "Selecciona el idioma de las nuevas herramientas de NEXUS.")
     addAction(page, "Español", "Interfaz y textos añadidos en español.", "Seleccionar", function()
-        n3SetLanguage("es")
-        notify("Language", n3L("languageChanged"))
+        NEXUS3.n3SetLanguage("es")
+        notify("Language", NEXUS3.n3L("languageChanged"))
     end)
     addAction(page, "English", "Additional interface text in English.", "Select", function()
-        n3SetLanguage("en")
-        notify("Language", n3L("languageChanged"))
+        NEXUS3.n3SetLanguage("en")
+        notify("Language", NEXUS3.n3L("languageChanged"))
     end)
     local current = card(page, 57)
     local currentLabel = label(current, "CURRENT LANGUAGE  " .. string.upper(NEXUS3.currentLanguage), 10, COLORS.text, Enum.Font.GothamSemibold)
@@ -5232,8 +5232,8 @@ local function n3BuildLanguagePage()
     return page
 end
 
-local function n3BuildConsolePage()
-    local page = n3CreatePage("Developer Console", "console", "Inspecciona eventos, errores y cambios de estado locales.")
+NEXUS3.n3BuildConsolePage = function()
+    local page = NEXUS3.n3CreatePage("Developer Console", "console", "Inspecciona eventos, errores y cambios de estado locales.")
     local search = create("TextBox", {
         BackgroundColor3 = COLORS.panel2,
         BorderSizePixel = 0,
@@ -5248,9 +5248,9 @@ local function n3BuildConsolePage()
     }, page)
     corner(search, 8)
     padding(search, 10, 10, 0, 0)
-    local logScroll, logLayout = n3CreateScroll(page, 240)
+    local logScroll, logLayout = NEXUS3.n3CreateScroll(page, 240)
     local function refresh()
-        n3ClearGuiList(logScroll, true)
+        NEXUS3.n3ClearGuiList(logScroll, true)
         local query = normalizeSearch(search.Text)
         local shown = 0
         for index = #NEXUS2.logs, 1, -1 do
@@ -5300,7 +5300,7 @@ local function n3BuildConsolePage()
     return page
 end
 
-local function n3RegisterCommands()
+NEXUS3.n3RegisterCommands = function()
     registerCommand("Open Workspace", "Interface", "Abre el espacio de ventanas independientes.", function()
         selectTab("Workspace")
     end, {"workspace", "windows", "paneles"})
@@ -5323,35 +5323,35 @@ local function n3RegisterCommands()
         selectTab("Developer Console")
     end, {"logs", "console", "errors"})
     registerCommand("Save Workspace Layout", "Workspace", "Guarda las ventanas abiertas.", function()
-        n3SaveWorkspaceLayout()
-        notify("Workspace", n3L("layoutSaved"))
+        NEXUS3.n3SaveWorkspaceLayout()
+        notify("Workspace", NEXUS3.n3L("layoutSaved"))
     end, {"save", "layout", "workspace"})
     registerCommand("Toggle Safe Mode", "System", "Activa o desactiva el modo seguro local.", function()
-        n3SetSafeMode(not NEXUS3.safeMode)
+        NEXUS3.n3SetSafeMode(not NEXUS3.safeMode)
     end, {"safe", "recovery", "mode"})
     registerCommand("Save Place Profile", "Profiles", "Guarda ajustes asociados a esta experiencia.", function()
-        local ok, err = n3SavePlaceProfile()
-        notify("Profiles", ok and "Place profile saved." or n3Text(err))
+        local ok, err = NEXUS3.n3SavePlaceProfile()
+        notify("Profiles", ok and "Place profile saved." or NEXUS3.n3Text(err))
     end, {"place", "game", "profile"})
     registerCommand("Create Config Backup", "Recovery", "Crea una copia independiente de ajustes.", function()
-        local ok, result = n3BackupCurrentConfig()
-        notify("Recovery", ok and "Backup created: " .. result or n3Text(result))
+        local ok, result = NEXUS3.n3BackupCurrentConfig()
+        notify("Recovery", ok and "Backup created: " .. result or NEXUS3.n3Text(result))
     end, {"backup", "settings", "copy"})
     registerCommand("Open Quick Notes Window", "Workspace", "Abre el bloc de notas flotante.", function()
-        n3OpenWorkspaceWindow("Notes")
+        NEXUS3.n3OpenWorkspaceWindow("Notes")
     end, {"notes", "memo", "text"})
     registerCommand("Open Session Window", "Workspace", "Abre el resumen de sesión flotante.", function()
-        n3OpenWorkspaceWindow("Session")
+        NEXUS3.n3OpenWorkspaceWindow("Session")
     end, {"player", "session", "info"})
     registerCommand("Open Quick Settings Window", "Workspace", "Abre los ajustes rápidos.", function()
-        n3OpenWorkspaceWindow("Quick Settings")
+        NEXUS3.n3OpenWorkspaceWindow("Quick Settings")
     end, {"quick", "settings", "toggle"})
     registerCommand("Open Command Palette", "Workspace", "Abre el buscador flotante de comandos.", function()
-        n3OpenWorkspaceWindow("Command Palette")
+        NEXUS3.n3OpenWorkspaceWindow("Command Palette")
     end, {"command", "palette", "search"})
 end
 
-local function n3BuildQuickDock()
+NEXUS3.n3BuildQuickDock = function()
     local dock = create("Frame", {
         Name = "NEXUS3_QuickDock",
         AnchorPoint = Vector2.new(1, 1),
@@ -5376,10 +5376,10 @@ local function n3BuildQuickDock()
             RestoreButton.Visible = not Main.Visible
         end},
         {text = "⌕", tip = "Command Palette", callback = function()
-            n3OpenWorkspaceWindow("Command Palette")
+            NEXUS3.n3OpenWorkspaceWindow("Command Palette")
         end},
         {text = "◷", tip = "Performance", callback = function()
-            n3OpenWorkspaceWindow("Performance")
+            NEXUS3.n3OpenWorkspaceWindow("Performance")
         end},
         {text = "▦", tip = "Workspace", callback = function()
             selectTab("Workspace")
@@ -5427,7 +5427,7 @@ local function n3BuildQuickDock()
     return dock
 end
 
-n3ApplyThemeToWorkspace = function()
+NEXUS3.n3ApplyThemeToWorkspace = function()
     local color = getAccent()
     for _, window in pairs(NEXUS3.workspaceWindows) do
         if window.root and window.root.Parent then
@@ -5452,17 +5452,17 @@ n3ApplyThemeToWorkspace = function()
     end
 end
 
-local function n3BuildAllPages()
-    local dashboard = n3BuildDashboardPage()
-    local command = n3BuildCommandCenter()
-    local notifications = n3BuildNotificationPage()
-    local performance = n3BuildPerformancePage()
-    local workspacePage = n3BuildWorkspacePage()
-    local sessions = n3BuildSessionPage()
-    local recovery = n3BuildRecoveryPage()
-    local appearance = n3BuildAppearancePage()
-    local language = n3BuildLanguagePage()
-    local console = n3BuildConsolePage()
+NEXUS3.n3BuildAllPages = function()
+    local dashboard = NEXUS3.n3BuildDashboardPage()
+    local command = NEXUS3.n3BuildCommandCenter()
+    local notifications = NEXUS3.n3BuildNotificationPage()
+    local performance = NEXUS3.n3BuildPerformancePage()
+    local workspacePage = NEXUS3.n3BuildWorkspacePage()
+    local sessions = NEXUS3.n3BuildSessionPage()
+    local recovery = NEXUS3.n3BuildRecoveryPage()
+    local appearance = NEXUS3.n3BuildAppearancePage()
+    local language = NEXUS3.n3BuildLanguagePage()
+    local console = NEXUS3.n3BuildConsolePage()
     attachPageNavigation("Dashboard", "⌂", dashboard)
     attachPageNavigation("Command Center", "⌕", command)
     attachPageNavigation("Notification Center", "●", notifications)
@@ -5487,7 +5487,7 @@ local function n3BuildAllPages()
     }
 end
 
-local function n3ConfigureNavigation()
+NEXUS3.n3ConfigureNavigation = function()
     if Sidebar:IsA("ScrollingFrame") then
         track(SideLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
             Sidebar.CanvasSize = UDim2.fromOffset(0, SideLayout.AbsoluteContentSize.Y + 22)
@@ -5501,7 +5501,7 @@ local function n3ConfigureNavigation()
     end
 end
 
-local function n3PatchNavigationAliases()
+NEXUS3.n3PatchNavigationAliases = function()
     local originalSelect = selectTab
     local pageAliases = {
         ["Dashboard"] = "NEXUS Dashboard",
@@ -5540,7 +5540,7 @@ local function n3PatchNavigationAliases()
     end
 end
 
-local function n3PatchTabButtons()
+NEXUS3.n3PatchTabButtons = function()
     for tabName, tabObject in pairs(TabButtons) do
         if tabObject and tabObject.Parent then
             tabObject.TextTruncate = Enum.TextTruncate.AtEnd
@@ -5549,7 +5549,7 @@ local function n3PatchTabButtons()
     end
 end
 
-local function n3AddQuickAccessCommands()
+NEXUS3.n3AddQuickAccessCommands = function()
     registerCommand("Open Dashboard", "Navigation", "Regresa al panel principal de NEXUS.", function()
         selectTab("Dashboard")
     end, {"home", "dashboard", "inicio"})
@@ -5571,22 +5571,22 @@ local function n3AddQuickAccessCommands()
     end, {"center", "recenter", "position"})
 end
 
-local n3OriginalApplyConfigSnapshot = applyConfigSnapshot
+NEXUS3.n3OriginalApplyConfigSnapshot = applyConfigSnapshot
 applyConfigSnapshot = function(snapshot)
-    local ok, result = n3OriginalApplyConfigSnapshot(snapshot)
+    local ok, result = NEXUS3.n3OriginalApplyConfigSnapshot(snapshot)
     if ok then
-        Config.themeTransparency = n3Clamp(Config.themeTransparency, 0, 0.55, 0)
-        Config.windowScale = n3Clamp(Config.windowScale, 0.65, 1.1, 1)
+        Config.themeTransparency = NEXUS3.n3Clamp(Config.themeTransparency, 0, 0.55, 0)
+        Config.windowScale = NEXUS3.n3Clamp(Config.windowScale, 0.65, 1.1, 1)
         Main.BackgroundTransparency = Config.themeTransparency
         Content.BackgroundTransparency = Config.themeTransparency
         Sidebar.BackgroundTransparency = Config.themeTransparency
         Scale.Scale = math.clamp(NEXUS3.deviceScale * Config.windowScale, 0.45, 1.1)
-        n3ApplyThemeToWorkspace()
+        NEXUS3.n3ApplyThemeToWorkspace()
     end
     return ok, result
 end
 
-local function n3UpdateResponsiveScale()
+NEXUS3.n3UpdateResponsiveScale = function()
     local camera = workspace.CurrentCamera
     if not camera then
         return
@@ -5600,53 +5600,53 @@ local function n3UpdateResponsiveScale()
     Scale.Scale = math.clamp(NEXUS3.deviceScale * (Config.windowScale or 1), 0.45, 1.1)
 end
 
-local function n3Initialize()
+NEXUS3.n3Initialize = function()
     Config.language = Config.language or "es"
     Config.favorites = type(Config.favorites) == "table" and Config.favorites or {}
-    n3LoadFavorites()
+    NEXUS3.n3LoadFavorites()
     Config.workspaceLayouts = type(Config.workspaceLayouts) == "table" and Config.workspaceLayouts or {}
-    Config.workspaceNotes = n3Text(Config.workspaceNotes, "")
-    Config.themeTransparency = n3Clamp(Config.themeTransparency, 0, 0.55, 0)
-    Config.windowScale = n3Clamp(Config.windowScale, 0.65, 1.1, 1)
+    Config.workspaceNotes = NEXUS3.n3Text(Config.workspaceNotes, "")
+    Config.themeTransparency = NEXUS3.n3Clamp(Config.themeTransparency, 0, 0.55, 0)
+    Config.windowScale = NEXUS3.n3Clamp(Config.windowScale, 0.65, 1.1, 1)
     Config.safeMode = Config.safeMode == true
     Config.language = Config.language == "en" and "en" or "es"
     NEXUS3.currentLanguage = Config.language
-    n3LoadSafeModeFlag()
-    n3BeginSession()
-    n3CreateWorkspaceWindows()
-    n3BuildAllPages()
-    n3RegisterCommands()
-    n3AddQuickAccessCommands()
+    NEXUS3.n3LoadSafeModeFlag()
+    NEXUS3.n3BeginSession()
+    NEXUS3.n3CreateWorkspaceWindows()
+    NEXUS3.n3BuildAllPages()
+    NEXUS3.n3RegisterCommands()
+    NEXUS3.n3AddQuickAccessCommands()
     if NEXUS3.refreshCommands then
         NEXUS3.refreshCommands()
     end
-    n3BuildQuickDock()
-    n3ConfigureNavigation()
-    n3PatchNavigationAliases()
-    n3PatchTabButtons()
-    n3ApplyThemeToWorkspace()
-    n3UpdateResponsiveScale()
+    NEXUS3.n3BuildQuickDock()
+    NEXUS3.n3ConfigureNavigation()
+    NEXUS3.n3PatchNavigationAliases()
+    NEXUS3.n3PatchTabButtons()
+    NEXUS3.n3ApplyThemeToWorkspace()
+    NEXUS3.n3UpdateResponsiveScale()
     if workspace.CurrentCamera then
-        track(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(n3UpdateResponsiveScale))
+        track(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(NEXUS3.n3UpdateResponsiveScale))
     end
     track(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-        task.defer(n3UpdateResponsiveScale)
+        task.defer(NEXUS3.n3UpdateResponsiveScale)
     end))
     Scale.Scale = math.clamp(NEXUS3.deviceScale * Config.windowScale, 0.45, 1.1)
     Main.BackgroundTransparency = Config.themeTransparency
     Content.BackgroundTransparency = Config.themeTransparency
     Sidebar.BackgroundTransparency = Config.themeTransparency
-    n3PushLog("INFO", "NEXUS 3.0", "Workspace, performance and recovery systems ready.")
+    NEXUS3.n3PushLog("INFO", "NEXUS 3.0", "Workspace, performance and recovery systems ready.")
     notify("NEXUS 3.0", "Workspace and advanced systems initialized.", 3)
 end
 
-n3Initialize()
+NEXUS3.n3Initialize()
 
 -- Persist session state on GUI destruction. This connection is deliberately
 -- not placed in the shared connection registry because the close control
 -- disconnects that registry immediately before destroying ScreenGui.
 ScreenGui.Destroying:Connect(function()
-    n3CloseSession()
+    NEXUS3.n3CloseSession()
     if Runtime.alive then
         Runtime.alive = false
         Runtime.antiIdle = false
@@ -5658,47 +5658,47 @@ track(RunService.Heartbeat:Connect(function()
     if not Runtime.alive then
         return
     end
-    n3AppendSample()
+    NEXUS3.n3AppendSample()
     local now = os.clock()
     if now - NEXUS3.lastPersist >= NEXUS3.sessionPersistInterval then
         NEXUS3.lastPersist = now
-        n3UpdateActiveSession(nil)
+        NEXUS3.n3UpdateActiveSession(nil)
     end
     if NEXUS3.refreshPerformance and now - (NEXUS3.lastUiRefresh or 0) >= 1 then
         NEXUS3.lastUiRefresh = now
-        n3SafeCall("PerformanceRefresh", NEXUS3.refreshPerformance)
+        NEXUS3.n3SafeCall("PerformanceRefresh", NEXUS3.refreshPerformance)
     end
     if NEXUS3.refreshDashboard and now - (NEXUS3.lastDashboardRefresh or 0) >= 1.5 then
         NEXUS3.lastDashboardRefresh = now
-        n3SafeCall("DashboardRefresh", NEXUS3.refreshDashboard)
+        NEXUS3.n3SafeCall("DashboardRefresh", NEXUS3.refreshDashboard)
     end
     if NEXUS3.windowPerformanceRefresh and now - (NEXUS3.lastWidgetRefresh or 0) >= 1 then
         NEXUS3.lastWidgetRefresh = now
-        n3SafeCall("PerformanceWidgetRefresh", NEXUS3.windowPerformanceRefresh)
+        NEXUS3.n3SafeCall("PerformanceWidgetRefresh", NEXUS3.windowPerformanceRefresh)
     end
     if NEXUS3.refreshSessionClock and now - (NEXUS3.lastSessionClock or 0) >= 2 then
         NEXUS3.lastSessionClock = now
-        n3SafeCall("SessionClockRefresh", NEXUS3.refreshSessionClock)
+        NEXUS3.n3SafeCall("SessionClockRefresh", NEXUS3.refreshSessionClock)
     end
     if NEXUS3.refreshWindowNotifications and now - (NEXUS3.lastNotificationWidgetRefresh or 0) >= 2 then
         NEXUS3.lastNotificationWidgetRefresh = now
         local notificationWindow = NEXUS3.workspaceWindows.Notifications
         if notificationWindow and notificationWindow.root.Visible then
-            n3SafeCall("NotificationWidgetRefresh", NEXUS3.refreshWindowNotifications)
+            NEXUS3.n3SafeCall("NotificationWidgetRefresh", NEXUS3.refreshWindowNotifications)
         end
     end
     if NEXUS3.refreshConsole and now - (NEXUS3.lastConsoleRefresh or 0) >= 2 then
         NEXUS3.lastConsoleRefresh = now
         local consolePage = NEXUS3.pages and NEXUS3.pages.console
         if consolePage and consolePage.Visible then
-            n3SafeCall("ConsoleRefresh", NEXUS3.refreshConsole)
+            NEXUS3.n3SafeCall("ConsoleRefresh", NEXUS3.refreshConsole)
         end
     end
 end))
 
 -- Add new settings to the original persistence flow. Backups are created
 -- only when an existing settings file can be read, preventing empty backups.
-local n3OriginalSaveConfig = saveConfig
+NEXUS3.n3OriginalSaveConfig = saveConfig
 saveConfig = function()
     if type(isfile) == "function" and type(readfile) == "function" then
         local exists = false
@@ -5706,17 +5706,17 @@ saveConfig = function()
             exists = isfile(CONFIG_FILE)
         end)
         if exists then
-            local previous = n3SafeRead(CONFIG_FILE)
+            local previous = NEXUS3.n3SafeRead(CONFIG_FILE)
             if previous and #previous <= 250000 then
-                n3EnsureDirectory("NEXUS")
-                n3EnsureDirectory(n3BackupFolder())
-                n3SafeWrite(n3BackupFolder() .. "/pre_save_" .. tostring(os.time()) .. "_" .. string.sub(HttpService:GenerateGUID(false), 1, 8) .. ".json", previous)
+                NEXUS3.n3EnsureDirectory("NEXUS")
+                NEXUS3.n3EnsureDirectory(NEXUS3.n3BackupFolder())
+                NEXUS3.n3SafeWrite(NEXUS3.n3BackupFolder() .. "/pre_save_" .. tostring(os.time()) .. "_" .. string.sub(HttpService:GenerateGUID(false), 1, 8) .. ".json", previous)
             end
         end
     end
-    local ok = n3OriginalSaveConfig()
+    local ok = NEXUS3.n3OriginalSaveConfig()
     if ok then
-        n3SavePlaceProfile()
+        NEXUS3.n3SavePlaceProfile()
     end
     return ok
 end
@@ -5734,31 +5734,31 @@ end
 -- settings, diagnostics and persistence helpers - never remote exploit calls.
 NEXUS3.api = {
     Version = NEXUS3.version,
-    GetStats = n3CurrentStats,
-    GetSamples = function() return n3Copy(NEXUS3.samples) end,
-    PushNotification = n3PushNotification,
-    GetUnreadNotifications = n3UnreadNotifications,
-    ClearNotifications = n3ClearNotifications,
-    IsFavorite = n3IsFavorite,
-    ToggleFavorite = n3ToggleFavorite,
-    PersistFavorites = n3PersistFavorites,
-    RunCommand = n3RunCommand,
-    SaveWorkspace = n3SaveWorkspaceLayout,
-    RestoreWorkspace = n3RestoreWorkspaceLayout,
-    ResetWorkspace = n3ResetWorkspaceLayout,
-    ApplyWorkspacePreset = n3ApplyWorkspacePreset,
-    OpenWorkspaceWindow = n3OpenWorkspaceWindow,
-    SavePlaceProfile = n3SavePlaceProfile,
-    LoadPlaceProfile = n3LoadPlaceProfile,
-    CreateBackup = n3BackupCurrentConfig,
-    ListBackups = n3ListBackups,
-    RestoreBackup = n3RestoreBackup,
-    ExportSettings = n3ExportCurrentSettings,
-    ImportSettings = n3ImportSettings,
-    SetSafeMode = n3SetSafeMode,
-    SetLanguage = n3SetLanguage,
-    GetSessionHistory = function() return n3Copy(NEXUS3.sessions) end,
-    FormatDuration = n3FormatDuration,
+    GetStats = NEXUS3.n3CurrentStats,
+    GetSamples = function() return NEXUS3.n3Copy(NEXUS3.samples) end,
+    PushNotification = NEXUS3.n3PushNotification,
+    GetUnreadNotifications = NEXUS3.n3UnreadNotifications,
+    ClearNotifications = NEXUS3.n3ClearNotifications,
+    IsFavorite = NEXUS3.n3IsFavorite,
+    ToggleFavorite = NEXUS3.n3ToggleFavorite,
+    PersistFavorites = NEXUS3.n3PersistFavorites,
+    RunCommand = NEXUS3.n3RunCommand,
+    SaveWorkspace = NEXUS3.n3SaveWorkspaceLayout,
+    RestoreWorkspace = NEXUS3.n3RestoreWorkspaceLayout,
+    ResetWorkspace = NEXUS3.n3ResetWorkspaceLayout,
+    ApplyWorkspacePreset = NEXUS3.n3ApplyWorkspacePreset,
+    OpenWorkspaceWindow = NEXUS3.n3OpenWorkspaceWindow,
+    SavePlaceProfile = NEXUS3.n3SavePlaceProfile,
+    LoadPlaceProfile = NEXUS3.n3LoadPlaceProfile,
+    CreateBackup = NEXUS3.n3BackupCurrentConfig,
+    ListBackups = NEXUS3.n3ListBackups,
+    RestoreBackup = NEXUS3.n3RestoreBackup,
+    ExportSettings = NEXUS3.n3ExportCurrentSettings,
+    ImportSettings = NEXUS3.n3ImportSettings,
+    SetSafeMode = NEXUS3.n3SetSafeMode,
+    SetLanguage = NEXUS3.n3SetLanguage,
+    GetSessionHistory = function() return NEXUS3.n3Copy(NEXUS3.sessions) end,
+    FormatDuration = NEXUS3.n3FormatDuration,
 }
 
 if type(_G) == "table" then
@@ -5769,7 +5769,7 @@ _G.NEXUS_ControlSuite = {
         if Runtime.alive then
             Runtime.alive = false
             Runtime.antiIdle = false
-            n3CloseSession()
+            NEXUS3.n3CloseSession()
             if workspace.CurrentCamera then
                 workspace.CurrentCamera.FieldOfView = Runtime.originalFov
             end
@@ -5782,5 +5782,5 @@ _G.NEXUS_ControlSuite = {
 }
 end
 
-n3PushLog("INFO", "Startup", "NEXUS Control Suite 3.0 ready.")
+NEXUS3.n3PushLog("INFO", "Startup", "NEXUS Control Suite 3.0 ready.")
 
