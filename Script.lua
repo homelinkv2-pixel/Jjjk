@@ -1,1967 +1,5786 @@
---====================================================================
---  AETHER HUB // ROBLOX LUAU SCRIPT (DELTA EXECUTOR)
---  Interfaz sobria, simétrica, sin bordes llamativos ni UIStroke
---  Persistencia local: AetherHub_Config.json
---====================================================================
+--[[
+    NEXUS | CONTROL SUITE
+    Version: 3.0.0
+    Platform: Roblox / Delta Executor / Android-first
+    Author: NEXUS Project
+
+    Notes:
+    - Client-side utility interface and diagnostics.
+    - Anti-idle helper uses Roblox's Idled event when available.
+    - Theme/config persistence uses executor file APIs when available.
+    - No anti-cheat bypass, remote abuse, or unauthorized movement exploits.
+    - Fly/Speed are intentionally not implemented for third-party experiences.
+]]
+
+repeat task.wait() until game:IsLoaded()
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local Stats = game:GetService("Stats")
+local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
-
+local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local CONFIG_FILE = "AetherHub_Config.json"
+local VERSION = "3.0.0"
+local APP_NAME = "NEXUS"
+local CONFIG_FOLDER = "NEXUS"
+local CONFIG_FILE = CONFIG_FOLDER .. "/settings.json"
 
---====================================================================
---  CONFIGURACIÓN POR DEFECTO Y PERSISTENCIA
---====================================================================
-local DefaultConfig = {
-	WalkSpeedEnabled = false,
-	WalkSpeedValue = 16,
-	JumpPowerEnabled = false,
-	JumpPowerValue = 50,
-	NoclipEnabled = false,
-	InfiniteJumpEnabled = false,
-
-	AccentColor = { R = 78, G = 124, B = 214 },
-	PanelColor = { R = 22, G = 24, B = 29 },
-
-	SortAscending = true,
-	Waypoints = {}
+local COLORS = {
+    background = Color3.fromRGB(15, 16, 20),
+    panel = Color3.fromRGB(22, 24, 29),
+    panel2 = Color3.fromRGB(29, 31, 37),
+    panel3 = Color3.fromRGB(37, 39, 46),
+    text = Color3.fromRGB(235, 237, 242),
+    muted = Color3.fromRGB(145, 150, 162),
+    accent = Color3.fromRGB(143, 115, 210),
+    success = Color3.fromRGB(105, 184, 142),
+    warning = Color3.fromRGB(220, 174, 94),
+    danger = Color3.fromRGB(205, 105, 112),
 }
 
-local function cloneColorTable(c)
-	if type(c) == "table" then
-		return {
-			R = math.clamp(tonumber(c.R) or 0, 0, 255),
-			G = math.clamp(tonumber(c.G) or 0, 0, 255),
-			B = math.clamp(tonumber(c.B) or 0, 0, 255),
-		}
-	end
-	return { R = 0, G = 0, B = 0 }
+local DEFAULTS = {
+    accent = {143, 115, 210},
+    opacity = 0,
+    compact = false,
+    antiIdle = false,
+    showFps = true,
+    showCoordinates = true,
+    customFov = false,
+    fov = 70,
+    crosshair = false,
+    notifications = true,
+    selectedTab = "Overview",
+    language = "es",
+    favorites = {},
+    workspaceLayouts = {},
+    workspaceNotes = "",
+    themeTransparency = 0,
+    windowScale = 1,
+    safeMode = false,
+}
+
+local Config = {}
+for key, value in pairs(DEFAULTS) do
+    if type(value) == "table" then
+        Config[key] = table.clone(value)
+    else
+        Config[key] = value
+    end
 end
 
-local function createFreshConfig()
-	return {
-		WalkSpeedEnabled = DefaultConfig.WalkSpeedEnabled,
-		WalkSpeedValue = DefaultConfig.WalkSpeedValue,
-		JumpPowerEnabled = DefaultConfig.JumpPowerEnabled,
-		JumpPowerValue = DefaultConfig.JumpPowerValue,
-		NoclipEnabled = DefaultConfig.NoclipEnabled,
-		InfiniteJumpEnabled = DefaultConfig.InfiniteJumpEnabled,
-		AccentColor = cloneColorTable(DefaultConfig.AccentColor),
-		PanelColor = cloneColorTable(DefaultConfig.PanelColor),
-		SortAscending = DefaultConfig.SortAscending,
-		Waypoints = {}
-	}
+local Connections = {}
+local Runtime = {
+    alive = true,
+    antiIdle = false,
+    minimized = false,
+    activeTab = "Overview",
+    fps = 0,
+    frameCounter = 0,
+    fpsElapsed = 0,
+    originalFov = 70,
+    colorPickerOpen = false,
+}
+
+local function track(connection)
+    table.insert(Connections, connection)
+    return connection
 end
 
-local Config = createFreshConfig()
+local function disconnectAll()
+    for _, connection in ipairs(Connections) do
+        pcall(function() connection:Disconnect() end)
+    end
+    table.clear(Connections)
+end
 
-local function canUseFileIO()
-	return type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+local function getAccent()
+    local c = Config.accent or DEFAULTS.accent
+    return Color3.fromRGB(
+        math.clamp(tonumber(c[1]) or 143, 0, 255),
+        math.clamp(tonumber(c[2]) or 115, 0, 255),
+        math.clamp(tonumber(c[3]) or 210, 0, 255)
+    )
+end
+
+local function notify(title, message, duration)
+    if not Config.notifications or not Runtime.alive then return end
+    local gui = PlayerGui:FindFirstChild("NEXUS_Control_Suite")
+    if not gui then return end
+    local toast = Instance.new("Frame")
+    toast.Name = "Toast"
+    toast.AnchorPoint = Vector2.new(1, 0)
+    toast.Position = UDim2.new(1, -16, 0, 16)
+    toast.Size = UDim2.fromOffset(245, 68)
+    toast.BackgroundColor3 = COLORS.panel2
+    toast.BorderSizePixel = 0
+    toast.Parent = gui
+    Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 10)
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(0, 3, 1, -18)
+    bar.Position = UDim2.fromOffset(0, 9)
+    bar.BackgroundColor3 = getAccent()
+    bar.BorderSizePixel = 0
+    bar.Parent = toast
+    Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Position = UDim2.fromOffset(14, 9)
+    titleLabel.Size = UDim2.new(1, -24, 0, 20)
+    titleLabel.Font = Enum.Font.GothamSemibold
+    titleLabel.Text = title
+    titleLabel.TextSize = 12
+    titleLabel.TextColor3 = COLORS.text
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.Parent = toast
+    local body = Instance.new("TextLabel")
+    body.BackgroundTransparency = 1
+    body.Position = UDim2.fromOffset(14, 31)
+    body.Size = UDim2.new(1, -24, 0, 25)
+    body.Font = Enum.Font.Gotham
+    body.Text = message
+    body.TextSize = 10
+    body.TextWrapped = true
+    body.TextColor3 = COLORS.muted
+    body.TextXAlignment = Enum.TextXAlignment.Left
+    body.Parent = toast
+    task.delay(duration or 2.8, function()
+        if toast and toast.Parent then
+            toast:Destroy()
+        end
+    end)
 end
 
 local function saveConfig()
-	if not canUseFileIO() then return end
-
-	local payload = {
-		WalkSpeedEnabled = Config.WalkSpeedEnabled == true,
-		WalkSpeedValue = tonumber(Config.WalkSpeedValue) or DefaultConfig.WalkSpeedValue,
-		JumpPowerEnabled = Config.JumpPowerEnabled == true,
-		JumpPowerValue = tonumber(Config.JumpPowerValue) or DefaultConfig.JumpPowerValue,
-		NoclipEnabled = Config.NoclipEnabled == true,
-		InfiniteJumpEnabled = Config.InfiniteJumpEnabled == true,
-		AccentColor = cloneColorTable(Config.AccentColor),
-		PanelColor = cloneColorTable(Config.PanelColor),
-		SortAscending = (Config.SortAscending ~= false),
-		Waypoints = {}
-	}
-
-	if type(Config.Waypoints) == "table" then
-		for _, wp in ipairs(Config.Waypoints) do
-			if type(wp) == "table" then
-				table.insert(payload.Waypoints, {
-					Name = tostring(wp.Name or "Punto"),
-					X = tonumber(wp.X) or 0,
-					Y = tonumber(wp.Y) or 0,
-					Z = tonumber(wp.Z) or 0
-				})
-			end
-		end
-	end
-
-	pcall(function()
-		writefile(CONFIG_FILE, HttpService:JSONEncode(payload))
-	end)
+    if type(writefile) ~= "function" or type(makefolder) ~= "function" then
+        notify("Config Manager", "Este entorno no ofrece guardado de archivos.", 3)
+        return false
+    end
+    local ok, err = pcall(function()
+        if type(isfolder) ~= "function" or not isfolder(CONFIG_FOLDER) then
+            makefolder(CONFIG_FOLDER)
+        end
+        writefile(CONFIG_FILE, HttpService:JSONEncode(Config))
+    end)
+    if not ok then
+        warn("[NEXUS] No se pudo guardar la configuración: " .. tostring(err))
+        notify("Config Manager", "No se pudo guardar la configuración.", 3)
+        return false
+    end
+    notify("Config Manager", "Configuración guardada correctamente.")
+    return true
 end
 
 local function loadConfig()
-	Config = createFreshConfig()
-	if not canUseFileIO() then return end
-
-	local exists = false
-	pcall(function()
-		exists = isfile(CONFIG_FILE)
-	end)
-	if not exists then return end
-
-	local raw = nil
-	pcall(function()
-		raw = readfile(CONFIG_FILE)
-	end)
-	if type(raw) ~= "string" or raw == "" then return end
-
-	local ok, decoded = pcall(function()
-		return HttpService:JSONDecode(raw)
-	end)
-	if not ok or type(decoded) ~= "table" then return end
-
-	if type(decoded.WalkSpeedEnabled) == "boolean" then Config.WalkSpeedEnabled = decoded.WalkSpeedEnabled end
-	if type(decoded.WalkSpeedValue) == "number" then Config.WalkSpeedValue = math.clamp(decoded.WalkSpeedValue, 8, 250) end
-	if type(decoded.JumpPowerEnabled) == "boolean" then Config.JumpPowerEnabled = decoded.JumpPowerEnabled end
-	if type(decoded.JumpPowerValue) == "number" then Config.JumpPowerValue = math.clamp(decoded.JumpPowerValue, 10, 300) end
-	if type(decoded.NoclipEnabled) == "boolean" then Config.NoclipEnabled = decoded.NoclipEnabled end
-	if type(decoded.InfiniteJumpEnabled) == "boolean" then Config.InfiniteJumpEnabled = decoded.InfiniteJumpEnabled end
-
-	if type(decoded.AccentColor) == "table" then
-		Config.AccentColor = cloneColorTable(decoded.AccentColor)
-	end
-	if type(decoded.PanelColor) == "table" then
-		Config.PanelColor = cloneColorTable(decoded.PanelColor)
-	end
-
-	if type(decoded.SortAscending) == "boolean" then
-		Config.SortAscending = decoded.SortAscending
-	else
-		Config.SortAscending = true
-	end
-
-	Config.Waypoints = {}
-	if type(decoded.Waypoints) == "table" then
-		for _, wp in ipairs(decoded.Waypoints) do
-			if type(wp) == "table" and type(wp.X) == "number" and type(wp.Y) == "number" and type(wp.Z) == "number" then
-				table.insert(Config.Waypoints, {
-					Name = tostring(wp.Name or "Punto"),
-					X = math.round(wp.X * 10) / 10,
-					Y = math.round(wp.Y * 10) / 10,
-					Z = math.round(wp.Z * 10) / 10
-				})
-			end
-		end
-	end
+    if type(readfile) ~= "function" or type(isfile) ~= "function" then
+        return false
+    end
+    local ok, data = pcall(function()
+        if not isfile(CONFIG_FILE) then return nil end
+        return HttpService:JSONDecode(readfile(CONFIG_FILE))
+    end)
+    if not ok or type(data) ~= "table" then return false end
+    for key, defaultValue in pairs(DEFAULTS) do
+        if data[key] ~= nil then
+            if type(defaultValue) == "table" and type(data[key]) == "table" then
+                Config[key] = data[key]
+            elseif type(defaultValue) == type(data[key]) then
+                Config[key] = data[key]
+            end
+        end
+    end
+    return true
 end
 
 loadConfig()
 
---====================================================================
---  UTILIDADES DE PERSONAJE Y TELETRANSPORTE
---====================================================================
-local function getCharacter()
-	return LocalPlayer.Character
+if type(_G) == "table" and type(_G.NEXUS_ControlSuite) == "table" and type(_G.NEXUS_ControlSuite.Shutdown) == "function" then
+    pcall(_G.NEXUS_ControlSuite.Shutdown)
 end
 
-local function getHumanoid()
-	local char = getCharacter()
-	return char and char:FindFirstChildOfClass("Humanoid") or nil
+local oldGui = PlayerGui:FindFirstChild("NEXUS_Control_Suite")
+if oldGui then oldGui:Destroy() end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "NEXUS_Control_Suite"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = PlayerGui
+
+local function create(className, properties, parent)
+    local object = Instance.new(className)
+    local suppliedProperties = properties or {}
+    for key, value in pairs(suppliedProperties) do
+        object[key] = value
+    end
+    if parent and parent:IsA("GuiObject") and object:IsA("GuiObject") and suppliedProperties.ZIndex == nil then
+        object.ZIndex = parent.ZIndex + 1
+    end
+    object.Parent = parent
+    return object
 end
 
-local function getHRP()
-	local char = getCharacter()
-	return char and char:FindFirstChild("HumanoidRootPart") or nil
+local function corner(object, radius)
+    return create("UICorner", {CornerRadius = UDim.new(0, radius or 9)}, object)
 end
 
-local function teleportToPoint(wp)
-	if type(wp) ~= "table" then return end
-	local hrp = getHRP()
-	if not hrp then return end
-
-	local x = tonumber(wp.X) or 0
-	local y = tonumber(wp.Y) or 0
-	local z = tonumber(wp.Z) or 0
-
-	pcall(function()
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-		hrp.CFrame = CFrame.new(x, y + 2, z)
-	end)
+local function padding(object, left, right, top, bottom)
+    return create("UIPadding", {
+        PaddingLeft = UDim.new(0, left or 0),
+        PaddingRight = UDim.new(0, right or 0),
+        PaddingTop = UDim.new(0, top or 0),
+        PaddingBottom = UDim.new(0, bottom or 0),
+    }, object)
 end
 
---====================================================================
---  MOTOR DE MOVIMIENTO (WalkSpeed, JumpPower, Noclip, InfJump)
---====================================================================
-local originalWalkSpeed = 16
-local originalJumpPower = 50
-local originalUseJumpPower = true
-local noclipSnapshot = {}
-
-local function captureCharacterDefaults(hum)
-	if not hum then return end
-	originalWalkSpeed = hum.WalkSpeed
-	originalUseJumpPower = hum.UseJumpPower
-	if hum.UseJumpPower then
-		originalJumpPower = hum.JumpPower
-	else
-		originalJumpPower = hum.JumpHeight
-	end
+local function label(parent, text, size, color, font)
+    return create("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = text,
+        TextColor3 = color or COLORS.text,
+        TextSize = size or 12,
+        Font = font or Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+    }, parent)
 end
 
-local function applyMovementToHumanoid(hum)
-	if not hum then return end
-
-	if Config.WalkSpeedEnabled then
-		hum.WalkSpeed = tonumber(Config.WalkSpeedValue) or 16
-	else
-		hum.WalkSpeed = originalWalkSpeed
-	end
-
-	if Config.JumpPowerEnabled then
-		local val = tonumber(Config.JumpPowerValue) or 50
-		if hum.UseJumpPower then
-			hum.JumpPower = val
-		else
-			hum.JumpHeight = math.clamp(val / 3.5, 2, 120)
-		end
-	else
-		if hum.UseJumpPower then
-			hum.JumpPower = originalJumpPower
-		else
-			hum.JumpHeight = originalJumpPower
-		end
-	end
+local function button(parent, text, callback, height)
+    local b = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, height or 38),
+        Text = text,
+        TextColor3 = COLORS.text,
+        TextSize = 11,
+        Font = Enum.Font.GothamMedium,
+    }, parent)
+    corner(b, 8)
+    track(b.MouseButton1Click:Connect(function()
+        if callback then
+            local ok, err = pcall(callback)
+            if not ok then
+                warn("[NEXUS] Acción fallida: " .. tostring(err))
+                notify("NEXUS", "La acción no pudo completarse.")
+            end
+        end
+    end))
+    return b
 end
 
-local function restoreNoclipParts()
-	local char = getCharacter()
-	if char then
-		for part, wasCollidable in pairs(noclipSnapshot) do
-			if part and part.Parent and part:IsA("BasePart") then
-				part.CanCollide = wasCollidable
-			end
-		end
-	end
-	table.clear(noclipSnapshot)
+local function section(parent, title, description)
+    local wrap = create("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, description and 48 or 27),
+    }, parent)
+    local titleLabel = label(wrap, title, 13, COLORS.text, Enum.Font.GothamSemibold)
+    titleLabel.Size = UDim2.new(1, 0, 0, 22)
+    if description then
+        local desc = label(wrap, description, 10, COLORS.muted)
+        desc.Position = UDim2.fromOffset(0, 23)
+        desc.Size = UDim2.new(1, 0, 0, 19)
+    end
+    return wrap
 end
 
-local function applyNoclipStep()
-	local char = getCharacter()
-	if not char then return end
+local Main = create("Frame", {
+    Name = "MainWindow",
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(570, 390),
+    BackgroundColor3 = COLORS.background,
+    BorderSizePixel = 0,
+}, ScreenGui)
+corner(Main, 13)
 
-	if Config.NoclipEnabled then
-		for _, desc in ipairs(char:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				if noclipSnapshot[desc] == nil then
-					noclipSnapshot[desc] = desc.CanCollide
-				end
-				desc.CanCollide = false
-			end
-		end
-	elseif next(noclipSnapshot) ~= nil then
-		restoreNoclipParts()
-	end
+local Scale = create("UIScale", {Scale = 1}, Main)
+local function updateScale()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local viewport = camera.ViewportSize
+    if viewport.X < 650 or viewport.Y < 500 then
+        Scale.Scale = math.clamp(math.min(viewport.X / 620, viewport.Y / 470), 0.48, 0.92)
+    else
+        Scale.Scale = 1
+    end
+end
+updateScale()
+track(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(updateScale))
+if workspace.CurrentCamera then
+    track(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale))
 end
 
-UserInputService.JumpRequest:Connect(function()
-	if not Config.InfiniteJumpEnabled then return end
-	local hum = getHumanoid()
-	if hum and hum.Health > 0 then
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-	end
-end)
+local Header = create("Frame", {
+    Name = "Header",
+    BackgroundColor3 = COLORS.panel,
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 0, 54),
+}, Main)
+corner(Header, 13)
+local HeaderMask = create("Frame", {
+    BackgroundColor3 = COLORS.panel,
+    BorderSizePixel = 0,
+    Position = UDim2.new(0, 0, 1, -12),
+    Size = UDim2.new(1, 0, 0, 12),
+}, Header)
+local Brand = label(Header, "NEXUS", 15, COLORS.text, Enum.Font.GothamBold)
+Brand.Position = UDim2.fromOffset(18, 7)
+Brand.Size = UDim2.fromOffset(100, 21)
+local SubBrand = label(Header, "CONTROL SUITE  /  " .. VERSION, 9, COLORS.muted, Enum.Font.GothamMedium)
+SubBrand.Position = UDim2.fromOffset(19, 29)
+SubBrand.Size = UDim2.fromOffset(190, 15)
+local Minimize = create("TextButton", {
+    AutoButtonColor = false,
+    BackgroundColor3 = COLORS.panel2,
+    BorderSizePixel = 0,
+    Position = UDim2.new(1, -82, 0, 11),
+    Size = UDim2.fromOffset(30, 30),
+    Text = "—",
+    TextColor3 = COLORS.text,
+    TextSize = 16,
+    Font = Enum.Font.GothamMedium,
+}, Header)
+corner(Minimize, 8)
+local Close = create("TextButton", {
+    AutoButtonColor = false,
+    BackgroundColor3 = COLORS.panel2,
+    BorderSizePixel = 0,
+    Position = UDim2.new(1, -44, 0, 11),
+    Size = UDim2.fromOffset(30, 30),
+    Text = "×",
+    TextColor3 = COLORS.muted,
+    TextSize = 19,
+    Font = Enum.Font.Gotham,
+}, Header)
+corner(Close, 8)
 
-local function bindCharacter(char)
-	if not char then return end
-	table.clear(noclipSnapshot)
-	local hum = char:WaitForChild("Humanoid", 10)
-	if hum then
-		captureCharacterDefaults(hum)
-		applyMovementToHumanoid(hum)
-	end
-end
+local Sidebar = create("ScrollingFrame", {
+    Name = "Sidebar",
+    BackgroundColor3 = COLORS.panel,
+    BorderSizePixel = 0,
+    Position = UDim2.fromOffset(12, 66),
+    Size = UDim2.new(0, 142, 1, -78),
+    CanvasSize = UDim2.new(),
+    ScrollBarThickness = 2,
+    ScrollBarImageColor3 = getAccent(),
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+    AutomaticCanvasSize = Enum.AutomaticSize.None,
+}, Main)
+corner(Sidebar, 10)
+padding(Sidebar, 8, 8, 9, 8)
+local SideLayout = create("UIListLayout", {
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, Sidebar)
 
-if LocalPlayer.Character then
-	task.spawn(bindCharacter, LocalPlayer.Character)
-end
-LocalPlayer.CharacterAdded:Connect(bindCharacter)
+local Content = create("Frame", {
+    Name = "Content",
+    BackgroundColor3 = COLORS.panel,
+    BorderSizePixel = 0,
+    Position = UDim2.fromOffset(164, 66),
+    Size = UDim2.new(1, -176, 1, -78),
+}, Main)
+corner(Content, 10)
 
-RunService.Stepped:Connect(function()
-	local hum = getHumanoid()
-	if hum and hum.Health > 0 then
-		applyMovementToHumanoid(hum)
-	end
-	applyNoclipStep()
-end)
-
---====================================================================
---  PALETA Y SISTEMA DE TEMAS (SIN UISTROKE)
---====================================================================
-local function rgbFromTable(tbl)
-	return Color3.fromRGB(
-		math.clamp(math.floor((tonumber(tbl.R) or 0) + 0.5), 0, 255),
-		math.clamp(math.floor((tonumber(tbl.G) or 0) + 0.5), 0, 255),
-		math.clamp(math.floor((tonumber(tbl.B) or 0) + 0.5), 0, 255)
-	)
-end
-
-local function luminance(c)
-	return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B
-end
-
-local function shiftColor(c, delta)
-	return Color3.new(
-		math.clamp(c.R + delta, 0, 1),
-		math.clamp(c.G + delta, 0, 1),
-		math.clamp(c.B + delta, 0, 1)
-	)
-end
-
-local function getPalette()
-	local panel = rgbFromTable(Config.PanelColor)
-	local accent = rgbFromTable(Config.AccentColor)
-	local isLight = luminance(panel) > 0.45
-
-	local base = isLight and shiftColor(panel, -0.06) or shiftColor(panel, -0.04)
-	local card = isLight and shiftColor(panel, -0.04) or shiftColor(panel, 0.045)
-	local track = isLight and shiftColor(panel, -0.14) or shiftColor(panel, 0.11)
-	local textPrimary = isLight and Color3.fromRGB(24, 27, 33) or Color3.fromRGB(236, 239, 244)
-	local textMuted = isLight and Color3.fromRGB(92, 99, 112) or Color3.fromRGB(152, 160, 174)
-
-	return {
-		Base = base,
-		Panel = panel,
-		Card = card,
-		Track = track,
-		Accent = accent,
-		TextPrimary = textPrimary,
-		TextMuted = textMuted,
-		IsLight = isLight
-	}
-end
-
-local ThemeBindings = {}
-local RowVisualSyncCallbacks = {}
-local syncSortButtonLabel = nil
-local syncClearAllButton = nil
-
-local function bindTheme(inst, role)
-	if not inst then return end
-	if not ThemeBindings[inst] then
-		ThemeBindings[inst] = {}
-	end
-	table.insert(ThemeBindings[inst], role)
-
-	local pal = getPalette()
-	if role == "Base" then inst.BackgroundColor3 = pal.Base
-	elseif role == "Panel" then inst.BackgroundColor3 = pal.Panel
-	elseif role == "Card" then inst.BackgroundColor3 = pal.Card
-	elseif role == "Accent" then inst.BackgroundColor3 = pal.Accent
-	elseif role == "TextPrimary" then inst.TextColor3 = pal.TextPrimary
-	elseif role == "TextMuted" then inst.TextColor3 = pal.TextMuted
-	end
-end
-
-local function applyTheme()
-	local pal = getPalette()
-	for inst, roles in pairs(ThemeBindings) do
-		if inst and inst.Parent then
-			for _, role in ipairs(roles) do
-				if role == "Base" and inst:IsA("GuiObject") then
-					inst.BackgroundColor3 = pal.Base
-				elseif role == "Panel" and inst:IsA("GuiObject") then
-					inst.BackgroundColor3 = pal.Panel
-				elseif role == "Card" and inst:IsA("GuiObject") then
-					inst.BackgroundColor3 = pal.Card
-				elseif role == "Accent" and inst:IsA("GuiObject") then
-					inst.BackgroundColor3 = pal.Accent
-				elseif role == "TextPrimary" and (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")) then
-					inst.TextColor3 = pal.TextPrimary
-				elseif role == "TextMuted" and (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")) then
-					inst.TextColor3 = pal.TextMuted
-				end
-			end
-		end
-	end
-
-	for _, fn in ipairs(RowVisualSyncCallbacks) do
-		pcall(fn)
-	end
-
-	if type(syncSortButtonLabel) == "function" then
-		pcall(syncSortButtonLabel)
-	end
-	if type(syncClearAllButton) == "function" then
-		pcall(syncClearAllButton)
-	end
-end
-
-local function round(inst, radius)
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, radius or 8)
-	c.Parent = inst
-	return c
-end
-
---====================================================================
---  CONSTRUCCIÓN DE GUI PRINCIPAL (AETHER HUB)
---====================================================================
-local guiParent = nil
-pcall(function()
-	if type(gethui) == "function" then
-		guiParent = gethui()
-	end
-end)
-if not guiParent then
-	guiParent = LocalPlayer:WaitForChild("PlayerGui")
-end
-
-local existingGui = guiParent:FindFirstChild("AetherHub_Gui")
-if existingGui then
-	existingGui:Destroy()
-end
-
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "AetherHub_Gui"
-screenGui.ResetOnSpawn = false
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.Parent = guiParent
-
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Name = "ToggleButton"
-toggleBtn.Size = UDim2.fromOffset(108, 32)
-toggleBtn.Position = UDim2.new(0, 18, 0.5, -16)
-toggleBtn.BorderSizePixel = 0
-toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 12
-toggleBtn.Text = "Aether Hub"
-toggleBtn.Parent = screenGui
-round(toggleBtn, 8)
-bindTheme(toggleBtn, "Panel")
-bindTheme(toggleBtn, "TextPrimary")
-
-local mainFrame = Instance.new("Frame")
-mainFrame.Name = "MainFrame"
-mainFrame.Size = UDim2.fromOffset(540, 360)
-mainFrame.Position = UDim2.new(0.5, -270, 0.5, -180)
-mainFrame.BorderSizePixel = 0
-mainFrame.Visible = true
-mainFrame.Parent = screenGui
-round(mainFrame, 10)
-bindTheme(mainFrame, "Base")
-
-local topBar = Instance.new("Frame")
-topBar.Name = "TopBar"
-topBar.Size = UDim2.new(1, 0, 0, 40)
-topBar.BorderSizePixel = 0
-topBar.Parent = mainFrame
-round(topBar, 10)
-bindTheme(topBar, "Panel")
-
-local topSquarePatch = Instance.new("Frame")
-topSquarePatch.Size = UDim2.new(1, 0, 0, 10)
-topSquarePatch.Position = UDim2.new(0, 0, 1, -10)
-topSquarePatch.BorderSizePixel = 0
-topSquarePatch.Parent = topBar
-bindTheme(topSquarePatch, "Panel")
-
-local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -110, 1, 0)
-titleLbl.Position = UDim2.fromOffset(14, 0)
-titleLbl.BackgroundTransparency = 1
-titleLbl.Font = Enum.Font.GothamBold
-titleLbl.TextSize = 14
-titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-titleLbl.Text = "Aether Hub"
-titleLbl.Parent = topBar
-bindTheme(titleLbl, "TextPrimary")
-
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.fromOffset(64, 24)
-minBtn.Position = UDim2.new(1, -76, 0.5, -12)
-minBtn.BorderSizePixel = 0
-minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 11
-minBtn.Text = "Ocultar"
-minBtn.Parent = topBar
-round(minBtn, 6)
-bindTheme(minBtn, "Card")
-bindTheme(minBtn, "TextMuted")
-
-local function setHubVisible(vis)
-	mainFrame.Visible = vis
-	toggleBtn.Visible = not vis
-end
-
-minBtn.MouseButton1Click:Connect(function()
-	setHubVisible(false)
-end)
-
-toggleBtn.MouseButton1Click:Connect(function()
-	setHubVisible(true)
-end)
-
-do
-	local dragging = false
-	local dragInput = nil
-	local dragStart = nil
-	local startPos = nil
-
-	topBar.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragStart = input.Position
-			startPos = mainFrame.Position
-			dragInput = input
-
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then
-					dragging = false
-				end
-			end)
-		end
-	end)
-
-	topBar.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			dragInput = input
-		end
-	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if dragging and input == dragInput then
-			local delta = input.Position - dragStart
-			mainFrame.Position = UDim2.new(
-				startPos.X.Scale,
-				startPos.X.Offset + delta.X,
-				startPos.Y.Scale,
-				startPos.Y.Offset + delta.Y
-			)
-		end
-	end)
-end
-
-local bodyFrame = Instance.new("Frame")
-bodyFrame.Size = UDim2.new(1, -16, 1, -54)
-bodyFrame.Position = UDim2.fromOffset(8, 46)
-bodyFrame.BackgroundTransparency = 1
-bodyFrame.Parent = mainFrame
-
-local navFrame = Instance.new("Frame")
-navFrame.Size = UDim2.new(0, 134, 1, 0)
-navFrame.BorderSizePixel = 0
-navFrame.Parent = bodyFrame
-round(navFrame, 8)
-bindTheme(navFrame, "Panel")
-
-local navLayout = Instance.new("UIListLayout")
-navLayout.Padding = UDim.new(0, 6)
-navLayout.SortOrder = Enum.SortOrder.LayoutOrder
-navLayout.Parent = navFrame
-
-local navPad = Instance.new("UIPadding")
-navPad.PaddingTop = UDim.new(0, 8)
-navPad.PaddingBottom = UDim.new(0, 8)
-navPad.PaddingLeft = UDim.new(0, 8)
-navPad.PaddingRight = UDim.new(0, 8)
-navPad.Parent = navFrame
-
-local contentArea = Instance.new("Frame")
-contentArea.Size = UDim2.new(1, -142, 1, 0)
-contentArea.Position = UDim2.fromOffset(142, 0)
-contentArea.BackgroundTransparency = 1
-contentArea.Parent = bodyFrame
+local PageHolder = create("Frame", {
+    BackgroundTransparency = 1,
+    Position = UDim2.fromOffset(12, 10),
+    Size = UDim2.new(1, -24, 1, -20),
+}, Content)
 
 local Pages = {}
-local NavButtons = {}
-local applySavedWaypointOrder = nil
-local rebuildWaypointList = nil
-local resetClearAllButton = nil
-
-local function createPage(name, order)
-	local page = Instance.new("ScrollingFrame")
-	page.Name = name .. "_Page"
-	page.Size = UDim2.new(1, 0, 1, 0)
-	page.BorderSizePixel = 0
-	page.ScrollBarThickness = 3
-	page.CanvasSize = UDim2.new(0, 0, 0, 0)
-	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	page.Visible = false
-	page.Parent = contentArea
-	round(page, 8)
-	bindTheme(page, "Panel")
-
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 8)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = page
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 8)
-	pad.PaddingBottom = UDim.new(0, 10)
-	pad.PaddingLeft = UDim.new(0, 8)
-	pad.PaddingRight = UDim.new(0, 8)
-	pad.Parent = page
-
-	Pages[name] = page
-
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 34)
-	btn.LayoutOrder = order
-	btn.BorderSizePixel = 0
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	btn.Text = name
-	btn.Parent = navFrame
-	round(btn, 7)
-	NavButtons[name] = btn
-
-	return page, btn
+local TabButtons = {}
+local function createPage(name)
+    local page = create("ScrollingFrame", {
+        Name = name,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        CanvasSize = UDim2.new(),
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = getAccent(),
+        Visible = false,
+    }, PageHolder)
+    padding(page, 1, 7, 1, 8)
+    local layout = create("UIListLayout", {
+        Padding = UDim.new(0, 9),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, page)
+    track(layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        page.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 12)
+    end))
+    Pages[name] = page
+    return page
 end
 
-local function selectPage(name)
-	for pName, page in pairs(Pages) do
-		page.Visible = (pName == name)
-	end
-
-	if type(resetClearAllButton) == "function" then
-		resetClearAllButton()
-	end
-
-	if name == "Waypoint TP" then
-		if type(applySavedWaypointOrder) == "function" then
-			applySavedWaypointOrder(false)
-		end
-		if type(rebuildWaypointList) == "function" then
-			rebuildWaypointList()
-		end
-		if type(syncSortButtonLabel) == "function" then
-			syncSortButtonLabel()
-		end
-		if type(syncClearAllButton) == "function" then
-			syncClearAllButton()
-		end
-	end
-
-	local pal = getPalette()
-	for bName, btn in pairs(NavButtons) do
-		if bName == name then
-			btn.BackgroundColor3 = pal.Accent
-			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-		else
-			btn.BackgroundColor3 = pal.Card
-			btn.TextColor3 = pal.TextMuted
-		end
-	end
+local function makeTab(name, iconText)
+    local b = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 37),
+        Text = iconText .. "   " .. name,
+        TextColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, Sidebar)
+    padding(b, 10, 5, 0, 0)
+    corner(b, 8)
+    TabButtons[name] = b
+    track(b.MouseButton1Click:Connect(function()
+        Runtime.activeTab = name
+        for pageName, page in pairs(Pages) do
+            page.Visible = pageName == name
+        end
+        for tabName, tab in pairs(TabButtons) do
+            tab.BackgroundColor3 = tabName == name and COLORS.panel3 or COLORS.panel
+            tab.TextColor3 = tabName == name and COLORS.text or COLORS.muted
+        end
+    end))
 end
 
-local movPage, movNavBtn = createPage("Movimiento", 1)
-local tpPage, tpNavBtn = createPage("Waypoint TP", 2)
-local appPage, appNavBtn = createPage("Apariencia", 3)
-local utilPage, utilNavBtn = createPage("Utilidades", 4)
+local Overview = createPage("Overview")
+local Movement = createPage("Movement")
+local Visuals = createPage("Visuals")
+local Settings = createPage("Settings")
+local Credits = createPage("Credits")
 
-for bName, btn in pairs(NavButtons) do
-	btn.MouseButton1Click:Connect(function()
-		selectPage(bName)
-	end)
+makeTab("Overview", "⌂")
+makeTab("Movement", "↗")
+makeTab("Visuals", "◉")
+makeTab("Settings", "⚙")
+makeTab("Credits", "i")
+
+local function card(parent, height)
+    local frame = create("Frame", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, height),
+    }, parent)
+    corner(frame, 9)
+    padding(frame, 12, 12, 9, 9)
+    return frame
 end
 
---====================================================================
---  COMPONENTES REUTILIZABLES SINCRONIZADOS (makeToggleRow / makeValueRow)
---====================================================================
-local function makeToggleRow(parent, order, titleText, getter, setter)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 38)
-	row.LayoutOrder = order
-	row.BorderSizePixel = 0
-	row.Parent = parent
-	round(row, 8)
-	bindTheme(row, "Card")
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -78, 1, 0)
-	lbl.Position = UDim2.fromOffset(12, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamMedium
-	lbl.TextSize = 12
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Text = titleText
-	lbl.Parent = row
-	bindTheme(lbl, "TextPrimary")
-
-	local pill = Instance.new("TextButton")
-	pill.Size = UDim2.fromOffset(52, 24)
-	pill.Position = UDim2.new(1, -62, 0.5, -12)
-	pill.BorderSizePixel = 0
-	pill.Font = Enum.Font.GothamBold
-	pill.TextSize = 11
-	pill.Parent = row
-	round(pill, 6)
-
-	local function syncVisual()
-		local active = getter() == true
-		local pal = getPalette()
-		pill.Text = active and "ON" or "OFF"
-		if active then
-			pill.BackgroundColor3 = pal.Accent
-			pill.TextColor3 = Color3.fromRGB(255, 255, 255)
-		else
-			pill.BackgroundColor3 = pal.Track
-			pill.TextColor3 = pal.TextMuted
-		end
-	end
-
-	pill.MouseButton1Click:Connect(function()
-		setter(not (getter() == true))
-		syncVisual()
-		saveConfig()
-	end)
-
-	table.insert(RowVisualSyncCallbacks, syncVisual)
-	syncVisual()
-
-	return row, syncVisual
+local function addToggle(parent, title, description, initial, callback)
+    local row = create("Frame", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, description and 56 or 44),
+    }, parent)
+    corner(row, 8)
+    local titleLabel = label(row, title, 11, COLORS.text, Enum.Font.GothamMedium)
+    titleLabel.Position = UDim2.fromOffset(12, description and 7 or 0)
+    titleLabel.Size = UDim2.new(1, -76, 0, description and 20 or 44)
+    if description then
+        local desc = label(row, description, 9, COLORS.muted)
+        desc.Position = UDim2.fromOffset(12, 28)
+        desc.Size = UDim2.new(1, -80, 0, 17)
+    end
+    local toggle = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = initial and getAccent() or COLORS.panel3,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -12, 0.5, 0),
+        Size = UDim2.fromOffset(42, 23),
+        Text = "",
+    }, row)
+    corner(toggle, 20)
+    local knob = create("Frame", {
+        BackgroundColor3 = Color3.fromRGB(245, 245, 248),
+        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(17, 17),
+        Position = initial and UDim2.new(1, -20, 0.5, -8) or UDim2.fromOffset(3, 3),
+    }, toggle)
+    corner(knob, 20)
+    local value = initial
+    local function setValue(nextValue, silent)
+        value = nextValue and true or false
+        toggle.BackgroundColor3 = value and getAccent() or COLORS.panel3
+        knob:TweenPosition(value and UDim2.new(1, -20, 0.5, -8) or UDim2.fromOffset(3, 3), "Out", "Quad", 0.12, true)
+        if callback then callback(value) end
+    end
+    track(toggle.MouseButton1Click:Connect(function() setValue(not value) end))
+    return {Set = setValue, Get = function() return value end, Frame = row}
 end
 
-local function makeValueRow(parent, order, titleText, minVal, maxVal, stepVal, getter, setter)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 38)
-	row.LayoutOrder = order
-	row.BorderSizePixel = 0
-	row.Parent = parent
-	round(row, 8)
-	bindTheme(row, "Card")
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -152, 1, 0)
-	lbl.Position = UDim2.fromOffset(12, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamMedium
-	lbl.TextSize = 12
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Text = titleText
-	lbl.Parent = row
-	bindTheme(lbl, "TextPrimary")
-
-	local minusBtn = Instance.new("TextButton")
-	minusBtn.Size = UDim2.fromOffset(26, 24)
-	minusBtn.Position = UDim2.new(1, -138, 0.5, -12)
-	minusBtn.BorderSizePixel = 0
-	minusBtn.Font = Enum.Font.GothamBold
-	minusBtn.TextSize = 13
-	minusBtn.Text = "-"
-	minusBtn.Parent = row
-	round(minusBtn, 6)
-	bindTheme(minusBtn, "Panel")
-	bindTheme(minusBtn, "TextPrimary")
-
-	local valBox = Instance.new("TextBox")
-	valBox.Size = UDim2.fromOffset(52, 24)
-	valBox.Position = UDim2.new(1, -108, 0.5, -12)
-	valBox.BorderSizePixel = 0
-	valBox.Font = Enum.Font.GothamBold
-	valBox.TextSize = 11
-	valBox.ClearTextOnFocus = false
-	valBox.Parent = row
-	round(valBox, 6)
-	bindTheme(valBox, "Panel")
-	bindTheme(valBox, "TextPrimary")
-
-	local plusBtn = Instance.new("TextButton")
-	plusBtn.Size = UDim2.fromOffset(26, 24)
-	plusBtn.Position = UDim2.new(1, -52, 0.5, -12)
-	plusBtn.BorderSizePixel = 0
-	plusBtn.Font = Enum.Font.GothamBold
-	plusBtn.TextSize = 13
-	plusBtn.Text = "+"
-	plusBtn.Parent = row
-	round(plusBtn, 6)
-	bindTheme(plusBtn, "Panel")
-	bindTheme(plusBtn, "TextPrimary")
-
-	local function syncVisual()
-		local v = tonumber(getter()) or minVal
-		valBox.Text = tostring(math.round(v * 10) / 10)
-	end
-
-	local function commitNumber(rawNum)
-		local n = tonumber(rawNum)
-		if not n then
-			syncVisual()
-			return
-		end
-		n = math.clamp(math.round(n / stepVal) * stepVal, minVal, maxVal)
-		setter(n)
-		syncVisual()
-		saveConfig()
-	end
-
-	minusBtn.MouseButton1Click:Connect(function()
-		commitNumber((tonumber(getter()) or minVal) - stepVal)
-	end)
-
-	plusBtn.MouseButton1Click:Connect(function()
-		commitNumber((tonumber(getter()) or minVal) + stepVal)
-	end)
-
-	valBox.FocusLost:Connect(function(enterPressed)
-		if enterPressed or true then
-			commitNumber(valBox.Text)
-		end
-	end)
-
-	table.insert(RowVisualSyncCallbacks, syncVisual)
-	syncVisual()
-
-	return row, syncVisual
+local function addAction(parent, title, description, actionText, callback)
+    local row = create("Frame", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, description and 62 or 45),
+    }, parent)
+    corner(row, 8)
+    local t = label(row, title, 11, COLORS.text, Enum.Font.GothamMedium)
+    t.Position = UDim2.fromOffset(12, description and 7 or 0)
+    t.Size = UDim2.new(1, -115, 0, description and 20 or 45)
+    if description then
+        local d = label(row, description, 9, COLORS.muted)
+        d.Position = UDim2.fromOffset(12, 30)
+        d.Size = UDim2.new(1, -115, 0, 17)
+    end
+    local b = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -9, 0.5, 0),
+        Size = UDim2.fromOffset(88, 30),
+        Text = actionText,
+        TextColor3 = COLORS.text,
+        TextSize = 9,
+        Font = Enum.Font.GothamMedium,
+    }, row)
+    corner(b, 7)
+    track(b.MouseButton1Click:Connect(callback))
+    return row
 end
 
---====================================================================
---  PÁGINA 1: MOVIMIENTO
---====================================================================
-makeToggleRow(movPage, 1, "Velocidad personalizada",
-	function() return Config.WalkSpeedEnabled end,
-	function(v) Config.WalkSpeedEnabled = v end
-)
-
-makeValueRow(movPage, 2, "Velocidad (WalkSpeed)", 8, 250, 2,
-	function() return Config.WalkSpeedValue end,
-	function(v) Config.WalkSpeedValue = v end
-)
-
-makeToggleRow(movPage, 3, "Salto personalizado",
-	function() return Config.JumpPowerEnabled end,
-	function(v) Config.JumpPowerEnabled = v end
-)
-
-makeValueRow(movPage, 4, "Potencia de salto", 10, 300, 5,
-	function() return Config.JumpPowerValue end,
-	function(v) Config.JumpPowerValue = v end
-)
-
-makeToggleRow(movPage, 5, "Noclip",
-	function() return Config.NoclipEnabled end,
-	function(v)
-		Config.NoclipEnabled = v
-		if not v then
-			restoreNoclipParts()
-		end
-	end
-)
-
-makeToggleRow(movPage, 6, "Salto infinito",
-	function() return Config.InfiniteJumpEnabled end,
-	function(v) Config.InfiniteJumpEnabled = v end
-)
-
---====================================================================
---  PÁGINA 2: WAYPOINT TP (CREAR, RENOMBRAR, ACTUALIZAR, ORDENAR, BORRAR)
---====================================================================
-local wpCreateCard = Instance.new("Frame")
-wpCreateCard.Size = UDim2.new(1, 0, 0, 44)
-wpCreateCard.LayoutOrder = 1
-wpCreateCard.BorderSizePixel = 0
-wpCreateCard.Parent = tpPage
-round(wpCreateCard, 8)
-bindTheme(wpCreateCard, "Card")
-
-local wpNameInput = Instance.new("TextBox")
-wpNameInput.Size = UDim2.new(1, -104, 0, 28)
-wpNameInput.Position = UDim2.fromOffset(8, 8)
-wpNameInput.BorderSizePixel = 0
-wpNameInput.Font = Enum.Font.GothamMedium
-wpNameInput.TextSize = 11
-wpNameInput.TextXAlignment = Enum.TextXAlignment.Left
-wpNameInput.PlaceholderText = "Nombre del waypoint (opcional)..."
-wpNameInput.ClearTextOnFocus = false
-wpNameInput.Text = ""
-wpNameInput.Parent = wpCreateCard
-round(wpNameInput, 6)
-bindTheme(wpNameInput, "Panel")
-bindTheme(wpNameInput, "TextPrimary")
-
-local saveWpBtn = Instance.new("TextButton")
-saveWpBtn.Size = UDim2.fromOffset(86, 28)
-saveWpBtn.Position = UDim2.new(1, -94, 0.5, -14)
-saveWpBtn.BorderSizePixel = 0
-saveWpBtn.Font = Enum.Font.GothamBold
-saveWpBtn.TextSize = 11
-saveWpBtn.Text = "Guardar"
-saveWpBtn.Parent = wpCreateCard
-round(saveWpBtn, 6)
-bindTheme(saveWpBtn, "Accent")
-saveWpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-local function clearWaypointInput()
-	if wpNameInput and wpNameInput.Parent then
-		wpNameInput.Text = ""
-		if wpNameInput:IsFocused() then
-			wpNameInput:ReleaseFocus()
-		end
-	end
+local function addSlider(parent, title, minValue, maxValue, initial, callback, suffix)
+    local row = create("Frame", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 67),
+    }, parent)
+    corner(row, 8)
+    local titleLabel = label(row, title, 10, COLORS.text, Enum.Font.GothamMedium)
+    titleLabel.Position = UDim2.fromOffset(12, 7)
+    titleLabel.Size = UDim2.new(1, -70, 0, 18)
+    local valueLabel = label(row, tostring(initial) .. (suffix or ""), 10, getAccent(), Enum.Font.GothamSemibold)
+    valueLabel.Position = UDim2.new(1, -65, 0, 7)
+    valueLabel.Size = UDim2.fromOffset(53, 18)
+    valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+    local trackFrame = create("Frame", {
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(12, 39),
+        Size = UDim2.new(1, -24, 0, 6),
+    }, row)
+    corner(trackFrame, 8)
+    local ratio = math.clamp((initial - minValue) / (maxValue - minValue), 0, 1)
+    local fill = create("Frame", {
+        BackgroundColor3 = getAccent(),
+        BorderSizePixel = 0,
+        Size = UDim2.new(ratio, 0, 1, 0),
+    }, trackFrame)
+    corner(fill, 8)
+    local hit = create("TextButton", {
+        BackgroundTransparency = 1,
+        Text = "",
+        Size = UDim2.new(1, 0, 0, 26),
+        Position = UDim2.fromOffset(0, -10),
+    }, trackFrame)
+    local value = initial
+    local function setFromX(x)
+        local r = math.clamp((x - trackFrame.AbsolutePosition.X) / trackFrame.AbsoluteSize.X, 0, 1)
+        local rawValue = minValue + (maxValue - minValue) * r
+        if math.abs(maxValue - minValue) < 1 then
+            value = math.floor(rawValue * 100 + 0.5) / 100
+        else
+            value = math.floor(rawValue + 0.5)
+        end
+        fill.Size = UDim2.new(r, 0, 1, 0)
+        valueLabel.Text = tostring(value) .. (suffix or "")
+        if callback then callback(value) end
+    end
+    track(hit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            setFromX(input.Position.X)
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+                setFromX(input.Position.X)
+            end
+        end
+    end))
+    return {Get = function() return value end, Set = function(v) setFromX(trackFrame.AbsolutePosition.X + ((v-minValue)/(maxValue-minValue))*trackFrame.AbsoluteSize.X) end}
 end
 
-local function isAutoWaypointName(name)
-	if type(name) ~= "string" then return false end
-	local numStr = name:match("^Punto%s+(%d+)$")
-	if not numStr then return false end
-	local n = tonumber(numStr)
-	return n ~= nil and n >= 1 and math.floor(n) == n
-end
+-- OVERVIEW
+section(Overview, "Overview", "Panel de control y estado de la sesión.")
+local statusCard = card(Overview, 88)
+local statusTitle = label(statusCard, "SESSION STATUS", 9, COLORS.muted, Enum.Font.GothamSemibold)
+statusTitle.Size = UDim2.new(1, 0, 0, 16)
+local playerName = label(statusCard, LocalPlayer.DisplayName .. "  (@" .. LocalPlayer.Name .. ")", 13, COLORS.text, Enum.Font.GothamSemibold)
+playerName.Position = UDim2.fromOffset(0, 22)
+playerName.Size = UDim2.new(1, 0, 0, 22)
+local statusLine = label(statusCard, "●  Client connected", 10, COLORS.success)
+statusLine.Position = UDim2.fromOffset(0, 51)
+statusLine.Size = UDim2.new(1, 0, 0, 18)
 
-local function nextDefaultWaypointName(ignoreWp)
-	local used = {}
-	if type(Config.Waypoints) == "table" then
-		for _, wp in ipairs(Config.Waypoints) do
-			if type(wp) == "table" and wp ~= ignoreWp and type(wp.Name) == "string" then
-				used[wp.Name:lower()] = true
-			end
-		end
-	end
+local statsCard = card(Overview, 84)
+local fpsTitle = label(statsCard, "FPS", 9, COLORS.muted, Enum.Font.GothamMedium)
+fpsTitle.Size = UDim2.new(0.33, 0, 0, 16)
+local pingTitle = label(statsCard, "PING", 9, COLORS.muted, Enum.Font.GothamMedium)
+pingTitle.Position = UDim2.new(0.34, 0, 0, 0)
+pingTitle.Size = UDim2.new(0.33, 0, 0, 16)
+local placeTitle = label(statsCard, "PLACE ID", 9, COLORS.muted, Enum.Font.GothamMedium)
+placeTitle.Position = UDim2.new(0.68, 0, 0, 0)
+placeTitle.Size = UDim2.new(0.32, 0, 0, 16)
+local fpsValue = label(statsCard, "--", 18, COLORS.text, Enum.Font.GothamSemibold)
+fpsValue.Position = UDim2.fromOffset(0, 24)
+fpsValue.Size = UDim2.new(0.33, 0, 0, 27)
+local pingValue = label(statsCard, "--", 18, COLORS.text, Enum.Font.GothamSemibold)
+pingValue.Position = UDim2.new(0.34, 0, 0, 24)
+pingValue.Size = UDim2.new(0.33, 0, 0, 27)
+local placeValue = label(statsCard, tostring(game.PlaceId), 11, COLORS.text, Enum.Font.GothamSemibold)
+placeValue.Position = UDim2.new(0.68, 0, 0, 24)
+placeValue.Size = UDim2.new(0.32, 0, 0, 27)
 
-	local n = 1
-	while used[("punto " .. tostring(n))] do
-		n += 1
-	end
-	return "Punto " .. tostring(n)
-end
-
-local function resolveUniqueWaypointName(desiredName, currentWp)
-	local cleaned = tostring(desiredName or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if cleaned == "" then
-		return nil
-	end
-
-	if currentWp and tostring(currentWp.Name or "") == cleaned then
-		return cleaned
-	end
-
-	local used = {}
-	for _, wp in ipairs(Config.Waypoints) do
-		if type(wp) == "table" and wp ~= currentWp and type(wp.Name) == "string" then
-			used[wp.Name:lower()] = true
-		end
-	end
-
-	if isAutoWaypointName(cleaned) then
-		if not used[cleaned:lower()] then
-			return cleaned
-		end
-		return nextDefaultWaypointName(currentWp)
-	end
-
-	if used[cleaned:lower()] then
-		local suffix = 2
-		while used[(cleaned .. " (" .. tostring(suffix) .. ")"):lower()] do
-			suffix += 1
-		end
-		return cleaned .. " (" .. tostring(suffix) .. ")"
-	end
-
-	return cleaned
-end
-
-local function renumberAutoWaypoints()
-	if type(Config.Waypoints) ~= "table" then return end
-
-	local reservedNames = {}
-	for _, wp in ipairs(Config.Waypoints) do
-		if type(wp) == "table" and type(wp.Name) == "string" and not isAutoWaypointName(wp.Name) then
-			reservedNames[wp.Name:lower()] = true
-		end
-	end
-
-	local nextNum = 1
-	for _, wp in ipairs(Config.Waypoints) do
-		if type(wp) == "table" and isAutoWaypointName(wp.Name) then
-			while reservedNames[("punto " .. tostring(nextNum))] do
-				nextNum += 1
-			end
-			local newName = "Punto " .. tostring(nextNum)
-			wp.Name = newName
-			reservedNames[newName:lower()] = true
-			nextNum += 1
-		end
-	end
-end
-
-applySavedWaypointOrder = function(shouldRebuild)
-	if type(Config.Waypoints) ~= "table" then
-		Config.Waypoints = {}
-		return
-	end
-
-	local ascending = (Config.SortAscending ~= false)
-
-	if #Config.Waypoints > 1 then
-		table.sort(Config.Waypoints, function(a, b)
-			local rawA = tostring((a and a.Name) or "")
-			local rawB = tostring((b and b.Name) or "")
-			local lowA = rawA:lower()
-			local lowB = rawB:lower()
-
-			if lowA ~= lowB then
-				if ascending then
-					return lowA < lowB
-				else
-					return lowA > lowB
-				end
-			end
-
-			if ascending then
-				return rawA < rawB
-			else
-				return rawA > rawB
-			end
-		end)
-	end
-
-	if shouldRebuild and type(rebuildWaypointList) == "function" then
-		rebuildWaypointList()
-	end
-end
-
-local sortWpRow = Instance.new("Frame")
-sortWpRow.Size = UDim2.new(1, 0, 0, 38)
-sortWpRow.LayoutOrder = 2
-sortWpRow.BorderSizePixel = 0
-sortWpRow.Parent = tpPage
-round(sortWpRow, 8)
-bindTheme(sortWpRow, "Card")
-
-local sortWpLbl = Instance.new("TextLabel")
-sortWpLbl.Size = UDim2.new(1, -118, 1, 0)
-sortWpLbl.Position = UDim2.fromOffset(12, 0)
-sortWpLbl.BackgroundTransparency = 1
-sortWpLbl.Font = Enum.Font.GothamMedium
-sortWpLbl.TextSize = 12
-sortWpLbl.TextXAlignment = Enum.TextXAlignment.Left
-sortWpLbl.Text = "Ordenar waypoints"
-sortWpLbl.Parent = sortWpRow
-bindTheme(sortWpLbl, "TextPrimary")
-
-local sortWpBtn = Instance.new("TextButton")
-sortWpBtn.Size = UDim2.fromOffset(92, 24)
-sortWpBtn.Position = UDim2.new(1, -102, 0.5, -12)
-sortWpBtn.BorderSizePixel = 0
-sortWpBtn.Font = Enum.Font.GothamBold
-sortWpBtn.TextSize = 11
-sortWpBtn.Text = "Ordenar A-Z"
-sortWpBtn.Parent = sortWpRow
-round(sortWpBtn, 6)
-bindTheme(sortWpBtn, "Panel")
-bindTheme(sortWpBtn, "TextPrimary")
-
-local function hasEnoughWaypointsToSort()
-	return type(Config.Waypoints) == "table" and #Config.Waypoints >= 2
-end
-
-syncSortButtonLabel = function()
-	if not sortWpBtn or not sortWpBtn.Parent then return end
-
-	local pal = getPalette()
-	local canSort = hasEnoughWaypointsToSort()
-
-	sortWpBtn.Text = (Config.SortAscending ~= false) and "Ordenar A-Z" or "Ordenar Z-A"
-	sortWpBtn.Active = canSort
-	sortWpBtn.AutoButtonColor = false
-	sortWpBtn.BackgroundColor3 = pal.Panel
-	sortWpBtn.TextColor3 = canSort and pal.TextPrimary or pal.TextMuted
-end
-
-sortWpBtn.MouseButton1Click:Connect(function()
-	if not hasEnoughWaypointsToSort() then
-		syncSortButtonLabel()
-		return
-	end
-
-	local currentMode = (Config.SortAscending ~= false)
-	Config.SortAscending = not currentMode
-	applySavedWaypointOrder(false)
-	syncSortButtonLabel()
-	saveConfig()
-	if type(rebuildWaypointList) == "function" then
-		rebuildWaypointList()
-	end
+section(Overview, "Quick actions", "Accesos rápidos a utilidades locales.")
+addAction(Overview, "Recentrar interfaz", "Devuelve la ventana al centro de la pantalla.", "Recentrar", function()
+    Main.Position = UDim2.fromScale(0.5, 0.5)
+    notify("NEXUS", "Interfaz recentrada.")
+end)
+addAction(Overview, "Restablecer cámara", "Restaura el campo de visión predeterminado.", "Restaurar", function()
+    local camera = workspace.CurrentCamera
+    if camera then camera.FieldOfView = Runtime.originalFov end
+    Config.customFov = false
+    notify("Visuals", "Campo de visión restaurado.")
 end)
 
-local clearAllWpRow = Instance.new("Frame")
-clearAllWpRow.Size = UDim2.new(1, 0, 0, 38)
-clearAllWpRow.LayoutOrder = 3
-clearAllWpRow.BorderSizePixel = 0
-clearAllWpRow.Parent = tpPage
-round(clearAllWpRow, 8)
-bindTheme(clearAllWpRow, "Card")
-
-local clearAllWpLbl = Instance.new("TextLabel")
-clearAllWpLbl.Size = UDim2.new(1, -176, 1, 0)
-clearAllWpLbl.Position = UDim2.fromOffset(12, 0)
-clearAllWpLbl.BackgroundTransparency = 1
-clearAllWpLbl.Font = Enum.Font.GothamMedium
-clearAllWpLbl.TextSize = 12
-clearAllWpLbl.TextXAlignment = Enum.TextXAlignment.Left
-clearAllWpLbl.TextTruncate = Enum.TextTruncate.AtEnd
-clearAllWpLbl.Text = "Vaciar waypoints"
-clearAllWpLbl.Parent = clearAllWpRow
-bindTheme(clearAllWpLbl, "TextPrimary")
-
-local wpCountLbl = Instance.new("TextLabel")
-wpCountLbl.Size = UDim2.fromOffset(46, 24)
-wpCountLbl.Position = UDim2.new(1, -164, 0.5, -12)
-wpCountLbl.BackgroundTransparency = 1
-wpCountLbl.Font = Enum.Font.GothamBold
-wpCountLbl.TextSize = 11
-wpCountLbl.TextXAlignment = Enum.TextXAlignment.Right
-wpCountLbl.Text = "(0)"
-wpCountLbl.Parent = clearAllWpRow
-bindTheme(wpCountLbl, "TextMuted")
-
-local clearAllWpBtn = Instance.new("TextButton")
-clearAllWpBtn.Size = UDim2.fromOffset(102, 24)
-clearAllWpBtn.Position = UDim2.new(1, -112, 0.5, -12)
-clearAllWpBtn.BorderSizePixel = 0
-clearAllWpBtn.Font = Enum.Font.GothamBold
-clearAllWpBtn.TextSize = 11
-clearAllWpBtn.Text = "Borrar todo"
-clearAllWpBtn.Parent = clearAllWpRow
-round(clearAllWpBtn, 6)
-bindTheme(clearAllWpBtn, "Panel")
-bindTheme(clearAllWpBtn, "TextMuted")
-
-local confirmClearAll = false
-local clearConfirmToken = 0
-
-local function getWaypointCount()
-	if type(Config.Waypoints) ~= "table" then
-		return 0
-	end
-	return #Config.Waypoints
-end
-
-local function hasSavedWaypoints()
-	return getWaypointCount() > 0
-end
-
-syncClearAllButton = function()
-	local total = getWaypointCount()
-
-	if wpCountLbl and wpCountLbl.Parent then
-		wpCountLbl.Text = "(" .. tostring(total) .. ")"
-	end
-
-	if not clearAllWpBtn or not clearAllWpBtn.Parent then return end
-
-	local pal = getPalette()
-	local canClear = total > 0
-
-	if not canClear then
-		confirmClearAll = false
-		clearConfirmToken += 1
-		clearAllWpBtn.Text = "Borrar todo"
-		clearAllWpBtn.Active = false
-		clearAllWpBtn.AutoButtonColor = false
-		clearAllWpBtn.BackgroundColor3 = pal.Panel
-		clearAllWpBtn.TextColor3 = pal.TextMuted
-		return
-	end
-
-	clearAllWpBtn.Active = true
-	clearAllWpBtn.AutoButtonColor = false
-
-	if confirmClearAll then
-		clearAllWpBtn.Text = "¿Confirmar?"
-		clearAllWpBtn.BackgroundColor3 = pal.Accent
-		clearAllWpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	else
-		clearAllWpBtn.Text = "Borrar todo"
-		clearAllWpBtn.BackgroundColor3 = pal.Panel
-		clearAllWpBtn.TextColor3 = pal.TextPrimary
-	end
-end
-
-resetClearAllButton = function()
-	confirmClearAll = false
-	clearConfirmToken += 1
-	syncClearAllButton()
-end
-
-local lastUpdatedWaypoint = nil
-
-clearAllWpBtn.MouseButton1Click:Connect(function()
-	if not hasSavedWaypoints() then
-		resetClearAllButton()
-		return
-	end
-
-	if not confirmClearAll then
-		confirmClearAll = true
-		clearConfirmToken += 1
-		local currentToken = clearConfirmToken
-		syncClearAllButton()
-
-		task.delay(3, function()
-			if clearConfirmToken == currentToken and confirmClearAll then
-				resetClearAllButton()
-			end
-		end)
-		return
-	end
-
-	Config.Waypoints = {}
-	lastUpdatedWaypoint = nil
-	resetClearAllButton()
-	clearWaypointInput()
-	applySavedWaypointOrder(false)
-	saveConfig()
-
-	if type(rebuildWaypointList) == "function" then
-		rebuildWaypointList()
-	end
-	syncSortButtonLabel()
-	syncClearAllButton()
+-- MOVEMENT
+section(Movement, "Movement", "Herramientas informativas y controles autorizados.")
+local movementInfo = card(Movement, 86)
+local moveTitle = label(movementInfo, "MOVEMENT MODULES", 10, COLORS.text, Enum.Font.GothamSemibold)
+moveTitle.Size = UDim2.new(1, 0, 0, 19)
+local moveDesc = label(movementInfo, "Fly y Speed no se activan desde un executor en experiencias ajenas. Para tu propio juego, implementa estos controles en un LocalScript autorizado y valida el movimiento en el servidor.", 9, COLORS.muted)
+moveDesc.Position = UDim2.fromOffset(0, 23)
+moveDesc.Size = UDim2.new(1, 0, 0, 53)
+moveDesc.TextWrapped = true
+addAction(Movement, "Abrir guía de integración", "Referencia para implementar movimiento en tu propia experiencia.", "Ver nota", function()
+    notify("Movement", "Integra Fly/Speed en tu propio juego y valida desde servidor.", 4)
 end)
 
-local wpListHolder = Instance.new("Frame")
-wpListHolder.Name = "WaypointListHolder"
-wpListHolder.Size = UDim2.new(1, 0, 0, 0)
-wpListHolder.AutomaticSize = Enum.AutomaticSize.Y
-wpListHolder.LayoutOrder = 4
-wpListHolder.BackgroundTransparency = 1
-wpListHolder.Parent = tpPage
-
-local wpListLayout = Instance.new("UIListLayout")
-wpListLayout.Padding = UDim.new(0, 6)
-wpListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-wpListLayout.Parent = wpListHolder
-
-local function findWaypointIndex(targetWp)
-	for i, entry in ipairs(Config.Waypoints) do
-		if entry == targetWp then
-			return i
-		end
-	end
-	return nil
-end
-
-local function flashUpdatedButton(btn)
-	if not btn or not btn.Parent then return end
-	local originalText = btn.Text
-	btn.Text = "Listo"
-
-	task.delay(1.1, function()
-		if btn and btn.Parent and btn.Text == "Listo" then
-			btn.Text = originalText
-		end
-	end)
-end
-
-rebuildWaypointList = function()
-	if not wpListHolder or not wpListHolder.Parent then return end
-
-	for _, child in ipairs(wpListHolder:GetChildren()) do
-		if child:IsA("Frame") then
-			child:Destroy()
-		end
-	end
-
-	if type(Config.Waypoints) ~= "table" or #Config.Waypoints == 0 then
-		local emptyCard = Instance.new("Frame")
-		emptyCard.Size = UDim2.new(1, 0, 0, 38)
-		emptyCard.BorderSizePixel = 0
-		emptyCard.Parent = wpListHolder
-		round(emptyCard, 8)
-		bindTheme(emptyCard, "Card")
-
-		local emptyLbl = Instance.new("TextLabel")
-		emptyLbl.Size = UDim2.new(1, -20, 1, 0)
-		emptyLbl.Position = UDim2.fromOffset(10, 0)
-		emptyLbl.BackgroundTransparency = 1
-		emptyLbl.Font = Enum.Font.Gotham
-		emptyLbl.TextSize = 11
-		emptyLbl.TextXAlignment = Enum.TextXAlignment.Left
-		emptyLbl.Text = "Sin waypoints guardados todavía."
-		emptyLbl.Parent = emptyCard
-		bindTheme(emptyLbl, "TextMuted")
-
-		syncSortButtonLabel()
-		syncClearAllButton()
-		return
-	end
-
-	for idx, wp in ipairs(Config.Waypoints) do
-		local itemRow = Instance.new("Frame")
-		itemRow.Size = UDim2.new(1, 0, 0, 48)
-		itemRow.LayoutOrder = idx
-		itemRow.BorderSizePixel = 0
-		itemRow.Parent = wpListHolder
-		round(itemRow, 8)
-		bindTheme(itemRow, "Card")
-
-		local nameLbl = Instance.new("TextLabel")
-		nameLbl.Size = UDim2.new(1, -258, 0, 18)
-		nameLbl.Position = UDim2.fromOffset(10, 5)
-		nameLbl.BackgroundTransparency = 1
-		nameLbl.Font = Enum.Font.GothamBold
-		nameLbl.TextSize = 12
-		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		nameLbl.Text = tostring(wp.Name or ("Punto " .. idx))
-		nameLbl.Parent = itemRow
-		bindTheme(nameLbl, "TextPrimary")
-
-		local coordsLbl = Instance.new("TextLabel")
-		coordsLbl.Size = UDim2.new(1, -258, 0, 16)
-		coordsLbl.Position = UDim2.fromOffset(10, 24)
-		coordsLbl.BackgroundTransparency = 1
-		coordsLbl.Font = Enum.Font.Gotham
-		coordsLbl.TextSize = 10
-		coordsLbl.TextXAlignment = Enum.TextXAlignment.Left
-		coordsLbl.Text = string.format("%.1f, %.1f, %.1f", wp.X, wp.Y, wp.Z)
-		coordsLbl.Parent = itemRow
-		bindTheme(coordsLbl, "TextMuted")
-
-		local renameBox = Instance.new("TextBox")
-		renameBox.Size = UDim2.new(1, -130, 0, 26)
-		renameBox.Position = UDim2.fromOffset(8, 11)
-		renameBox.BorderSizePixel = 0
-		renameBox.Font = Enum.Font.GothamMedium
-		renameBox.TextSize = 11
-		renameBox.TextXAlignment = Enum.TextXAlignment.Left
-		renameBox.PlaceholderText = "Nuevo nombre..."
-		renameBox.ClearTextOnFocus = false
-		renameBox.Visible = false
-		renameBox.ZIndex = 3
-		renameBox.Parent = itemRow
-		round(renameBox, 6)
-		bindTheme(renameBox, "Panel")
-		bindTheme(renameBox, "TextPrimary")
-
-		local confirmRenameBtn = Instance.new("TextButton")
-		confirmRenameBtn.Size = UDim2.fromOffset(52, 26)
-		confirmRenameBtn.Position = UDim2.new(1, -116, 0.5, -13)
-		confirmRenameBtn.BorderSizePixel = 0
-		confirmRenameBtn.Font = Enum.Font.GothamBold
-		confirmRenameBtn.TextSize = 11
-		confirmRenameBtn.Text = "OK"
-		confirmRenameBtn.Visible = false
-		confirmRenameBtn.ZIndex = 3
-		confirmRenameBtn.Parent = itemRow
-		round(confirmRenameBtn, 6)
-		bindTheme(confirmRenameBtn, "Accent")
-		confirmRenameBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-		local cancelRenameBtn = Instance.new("TextButton")
-		cancelRenameBtn.Size = UDim2.fromOffset(52, 26)
-		cancelRenameBtn.Position = UDim2.new(1, -60, 0.5, -13)
-		cancelRenameBtn.BorderSizePixel = 0
-		cancelRenameBtn.Font = Enum.Font.GothamBold
-		cancelRenameBtn.TextSize = 11
-		cancelRenameBtn.Text = "Salir"
-		cancelRenameBtn.Visible = false
-		cancelRenameBtn.ZIndex = 3
-		cancelRenameBtn.Parent = itemRow
-		round(cancelRenameBtn, 6)
-		bindTheme(cancelRenameBtn, "Panel")
-		bindTheme(cancelRenameBtn, "TextMuted")
-
-		local tpBtn = Instance.new("TextButton")
-		tpBtn.Size = UDim2.fromOffset(38, 26)
-		tpBtn.Position = UDim2.new(1, -248, 0.5, -13)
-		tpBtn.BorderSizePixel = 0
-		tpBtn.Font = Enum.Font.GothamBold
-		tpBtn.TextSize = 11
-		tpBtn.Text = "TP"
-		tpBtn.Parent = itemRow
-		round(tpBtn, 6)
-		bindTheme(tpBtn, "Accent")
-		tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-		local renBtn = Instance.new("TextButton")
-		renBtn.Size = UDim2.fromOffset(66, 26)
-		renBtn.Position = UDim2.new(1, -206, 0.5, -13)
-		renBtn.BorderSizePixel = 0
-		renBtn.Font = Enum.Font.GothamBold
-		renBtn.TextSize = 10
-		renBtn.Text = "Renombrar"
-		renBtn.Parent = itemRow
-		round(renBtn, 6)
-		bindTheme(renBtn, "Panel")
-		bindTheme(renBtn, "TextPrimary")
-
-		local updBtn = Instance.new("TextButton")
-		updBtn.Size = UDim2.fromOffset(66, 26)
-		updBtn.Position = UDim2.new(1, -136, 0.5, -13)
-		updBtn.BorderSizePixel = 0
-		updBtn.Font = Enum.Font.GothamBold
-		updBtn.TextSize = 10
-		updBtn.Text = "Actualizar"
-		updBtn.Parent = itemRow
-		round(updBtn, 6)
-		bindTheme(updBtn, "Panel")
-		bindTheme(updBtn, "TextPrimary")
-
-		local delBtn = Instance.new("TextButton")
-		delBtn.Size = UDim2.fromOffset(54, 26)
-		delBtn.Position = UDim2.new(1, -64, 0.5, -13)
-		delBtn.BorderSizePixel = 0
-		delBtn.Font = Enum.Font.GothamBold
-		delBtn.TextSize = 11
-		delBtn.Text = "Borrar"
-		delBtn.Parent = itemRow
-		round(delBtn, 6)
-		bindTheme(delBtn, "Panel")
-		bindTheme(delBtn, "TextMuted")
-
-		if lastUpdatedWaypoint == wp then
-			lastUpdatedWaypoint = nil
-			task.defer(function()
-				flashUpdatedButton(updBtn)
-			end)
-		end
-
-		local function setRenamingMode(active)
-			nameLbl.Visible = not active
-			coordsLbl.Visible = not active
-			tpBtn.Visible = not active
-			renBtn.Visible = not active
-			updBtn.Visible = not active
-			delBtn.Visible = not active
-
-			renameBox.Visible = active
-			confirmRenameBtn.Visible = active
-			cancelRenameBtn.Visible = active
-
-			if active then
-				local realIdx = findWaypointIndex(wp) or idx
-				local currentWp = Config.Waypoints[realIdx] or wp
-				renameBox.Text = tostring(currentWp.Name or "")
-				renameBox:CaptureFocus()
-			end
-		end
-
-		local function commitRename()
-			local realIdx = findWaypointIndex(wp) or idx
-			local target = Config.Waypoints[realIdx] or wp
-
-			local resolvedName = resolveUniqueWaypointName(renameBox.Text, target)
-			if resolvedName and target then
-				target.Name = resolvedName
-				renumberAutoWaypoints()
-				applySavedWaypointOrder(false)
-				saveConfig()
-				rebuildWaypointList()
-				syncSortButtonLabel()
-				syncClearAllButton()
-			else
-				setRenamingMode(false)
-			end
-		end
-
-		tpBtn.MouseButton1Click:Connect(function()
-			local realIdx = findWaypointIndex(wp) or idx
-			teleportToPoint(Config.Waypoints[realIdx] or wp)
-		end)
-
-		renBtn.MouseButton1Click:Connect(function()
-			setRenamingMode(true)
-		end)
-
-		confirmRenameBtn.MouseButton1Click:Connect(function()
-			commitRename()
-		end)
-
-		cancelRenameBtn.MouseButton1Click:Connect(function()
-			setRenamingMode(false)
-		end)
-
-		renameBox.FocusLost:Connect(function(enterPressed)
-			if enterPressed then
-				commitRename()
-			end
-		end)
-
-		updBtn.MouseButton1Click:Connect(function()
-			local hrp = getHRP()
-			if not hrp then return end
-
-			local realIdx = findWaypointIndex(wp) or idx
-			local target = Config.Waypoints[realIdx] or wp
-			if not target then return end
-
-			target.X = math.round(hrp.Position.X * 10) / 10
-			target.Y = math.round(hrp.Position.Y * 10) / 10
-			target.Z = math.round(hrp.Position.Z * 10) / 10
-
-			lastUpdatedWaypoint = target
-			applySavedWaypointOrder(false)
-			saveConfig()
-			rebuildWaypointList()
-			syncSortButtonLabel()
-			syncClearAllButton()
-		end)
-
-		delBtn.MouseButton1Click:Connect(function()
-			local removeIndex = findWaypointIndex(wp) or (Config.Waypoints[idx] and idx or nil)
-			if removeIndex then
-				table.remove(Config.Waypoints, removeIndex)
-				renumberAutoWaypoints()
-				applySavedWaypointOrder(false)
-				saveConfig()
-				rebuildWaypointList()
-				syncSortButtonLabel()
-				syncClearAllButton()
-			end
-		end)
-	end
-
-	syncSortButtonLabel()
-	syncClearAllButton()
-end
-
-local isSavingWaypoint = false
-
-local function createWaypointFromInput()
-	if isSavingWaypoint then return end
-	isSavingWaypoint = true
-
-	local hrp = getHRP()
-	if not hrp then
-		isSavingWaypoint = false
-		return
-	end
-
-	if type(Config.Waypoints) ~= "table" then
-		Config.Waypoints = {}
-	end
-
-	local rawName = wpNameInput.Text:gsub("^%s+", ""):gsub("%s+$", "")
-	local finalName
-	if rawName == "" then
-		finalName = nextDefaultWaypointName()
-	else
-		finalName = resolveUniqueWaypointName(rawName, nil) or nextDefaultWaypointName()
-	end
-
-	table.insert(Config.Waypoints, {
-		Name = finalName,
-		X = math.round(hrp.Position.X * 10) / 10,
-		Y = math.round(hrp.Position.Y * 10) / 10,
-		Z = math.round(hrp.Position.Z * 10) / 10
-	})
-
-	resetClearAllButton()
-	applySavedWaypointOrder(false)
-	clearWaypointInput()
-	saveConfig()
-	rebuildWaypointList()
-	syncSortButtonLabel()
-	syncClearAllButton()
-
-	task.defer(function()
-		isSavingWaypoint = false
-	end)
-end
-
-saveWpBtn.MouseButton1Click:Connect(function()
-	createWaypointFromInput()
+local antiIdleToggle
+antiIdleToggle = addToggle(Movement, "Anti-idle", "Evita la señal local de inactividad mientras la sesión está abierta.", Config.antiIdle, function(enabled)
+    Config.antiIdle = enabled
+    Runtime.antiIdle = enabled
+    notify("Anti-idle", enabled and "Activado." or "Desactivado.")
 end)
 
-wpNameInput.FocusLost:Connect(function(enterPressed)
-	if enterPressed then
-		createWaypointFromInput()
-	end
+-- VISUALS
+section(Visuals, "Visuals", "Ajustes visuales locales de la cámara y la interfaz.")
+local fovToggle
+fovToggle = addToggle(Visuals, "Custom FOV", "Ajusta el campo de visión de la cámara local.", Config.customFov, function(enabled)
+    Config.customFov = enabled
+    if not enabled and workspace.CurrentCamera then
+        workspace.CurrentCamera.FieldOfView = Runtime.originalFov
+    end
+end)
+addSlider(Visuals, "Field of view", 50, 100, Config.fov, function(value)
+    Config.fov = value
+    if Config.customFov and workspace.CurrentCamera then
+        workspace.CurrentCamera.FieldOfView = value
+    end
+end, "°")
+addToggle(Visuals, "Crosshair", "Muestra un punto discreto en el centro de la pantalla.", Config.crosshair, function(enabled)
+    Config.crosshair = enabled
+end)
+local Crosshair = create("Frame", {
+    Name = "NexusCrosshair",
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(4, 4),
+    BackgroundColor3 = getAccent(),
+    BorderSizePixel = 0,
+    Visible = Config.crosshair,
+    ZIndex = 20,
+}, ScreenGui)
+corner(Crosshair, 4)
+addToggle(Visuals, "FPS counter", "Actualiza los fotogramas por segundo en Overview.", Config.showFps, function(enabled)
+    Config.showFps = enabled
+    fpsValue.Visible = enabled
+end)
+addToggle(Visuals, "Coordinate display", "Muestra las coordenadas en la sección Overview.", Config.showCoordinates, function(enabled)
+    Config.showCoordinates = enabled
 end)
 
---====================================================================
---  PÁGINA 3: APARIENCIA (SELECTORES DUALES SV + HUE + HEX + PRESETS)
---====================================================================
-local refreshAppearancePickers = nil
+local coordinateCard = card(Visuals, 50)
+local coordinateLabel = label(coordinateCard, "POSITION  X: --   Y: --   Z: --", 10, COLORS.muted, Enum.Font.GothamMedium)
+coordinateLabel.Size = UDim2.new(1, 0, 1, 0)
 
-local function rgbToHex(c)
-	return string.format("#%02X%02X%02X",
-		math.clamp(math.floor(c.R * 255 + 0.5), 0, 255),
-		math.clamp(math.floor(c.G * 255 + 0.5), 0, 255),
-		math.clamp(math.floor(c.B * 255 + 0.5), 0, 255)
-	)
+-- SETTINGS
+section(Settings, "Settings", "Personaliza el aspecto y guarda tus preferencias.")
+local themeCard = card(Settings, 105)
+local themeTitle = label(themeCard, "ACCENT COLOR", 10, COLORS.text, Enum.Font.GothamSemibold)
+themeTitle.Size = UDim2.new(1, 0, 0, 18)
+local themePreview = create("Frame", {
+    BackgroundColor3 = getAccent(),
+    BorderSizePixel = 0,
+    Position = UDim2.fromOffset(0, 29),
+    Size = UDim2.fromOffset(36, 36),
+}, themeCard)
+corner(themePreview, 8)
+local themeHint = label(themeCard, "Elige un tono discreto para los controles.", 9, COLORS.muted)
+themeHint.Position = UDim2.fromOffset(47, 29)
+themeHint.Size = UDim2.new(1, -50, 0, 36)
+
+local colorPopup = create("Frame", {
+    Name = "ColorPopup",
+    BackgroundColor3 = COLORS.panel3,
+    BorderSizePixel = 0,
+    Position = UDim2.fromOffset(0, 0),
+    Size = UDim2.fromOffset(225, 164),
+    Visible = false,
+    ZIndex = 15,
+}, Content)
+corner(colorPopup, 10)
+padding(colorPopup, 10, 10, 9, 9)
+local colorTitle = label(colorPopup, "COLOR PICKER", 10, COLORS.text, Enum.Font.GothamSemibold)
+colorTitle.Size = UDim2.new(1, 0, 0, 17)
+local hue = 0.72
+local saturation = 0.45
+local brightness = 0.82
+local function updateTheme()
+    local color = Color3.fromHSV(hue, saturation, brightness)
+    Config.accent = {
+        math.floor(color.R * 255),
+        math.floor(color.G * 255),
+        math.floor(color.B * 255),
+    }
+    themePreview.BackgroundColor3 = color
+    Crosshair.BackgroundColor3 = color
+    for _, tab in pairs(TabButtons) do
+        if tab.Text:find(Runtime.activeTab, 1, true) then
+            tab.BackgroundColor3 = COLORS.panel3
+        end
+    end
+    for _, page in pairs(Pages) do
+        page.ScrollBarImageColor3 = color
+    end
+end
+local function colorSlider(parent, text, y, initial, callback)
+    local l = label(parent, text, 9, COLORS.muted)
+    l.Position = UDim2.fromOffset(0, y)
+    l.Size = UDim2.new(1, 0, 0, 14)
+    local bar = create("Frame", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, y + 17),
+        Size = UDim2.new(1, 0, 0, 7),
+    }, parent)
+    corner(bar, 5)
+    local fill = create("Frame", {
+        BackgroundColor3 = getAccent(),
+        BorderSizePixel = 0,
+        Size = UDim2.new(initial, 0, 1, 0),
+    }, bar)
+    corner(fill, 5)
+    local hit = create("TextButton", {
+        BackgroundTransparency = 1,
+        Text = "",
+        Size = UDim2.new(1, 0, 0, 22),
+        Position = UDim2.fromOffset(0, -7),
+    }, bar)
+    local function set(x)
+        local ratio = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+        fill.Size = UDim2.new(ratio, 0, 1, 0)
+        callback(ratio)
+    end
+    track(hit.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            set(input.Position.X)
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch and input.UserInputState == Enum.UserInputState.Change then
+            if UserInputService.TouchEnabled then set(input.Position.X) end
+        elseif input.UserInputType == Enum.UserInputType.MouseMovement and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+            set(input.Position.X)
+        end
+    end))
+end
+colorSlider(colorPopup, "HUE", 29, hue, function(v) hue = v; updateTheme() end)
+colorSlider(colorPopup, "SATURATION", 68, saturation, function(v) saturation = v; updateTheme() end)
+colorSlider(colorPopup, "BRIGHTNESS", 107, brightness, function(v) brightness = v; updateTheme() end)
+local pickerButton = button(themeCard, "Open color controls", function()
+    colorPopup.Visible = not colorPopup.Visible
+    Runtime.colorPickerOpen = colorPopup.Visible
+end, 30)
+pickerButton.Position = UDim2.new(1, -132, 0, 31)
+pickerButton.Size = UDim2.fromOffset(120, 31)
+
+local presets = card(Settings, 83)
+local presetTitle = label(presets, "QUICK PRESETS", 9, COLORS.muted, Enum.Font.GothamSemibold)
+presetTitle.Size = UDim2.new(1, 0, 0, 16)
+local presetNames = {
+    {"Violet", Color3.fromRGB(143, 115, 210)},
+    {"Blue", Color3.fromRGB(93, 139, 190)},
+    {"Teal", Color3.fromRGB(85, 157, 151)},
+    {"Rose", Color3.fromRGB(178, 112, 139)},
+    {"Amber", Color3.fromRGB(184, 145, 91)},
+}
+local presetHolder = create("Frame", {
+    BackgroundTransparency = 1,
+    Position = UDim2.fromOffset(0, 27),
+    Size = UDim2.new(1, 0, 0, 34),
+}, presets)
+local presetLayout = create("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal,
+    Padding = UDim.new(0, 7),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, presetHolder)
+for _, preset in ipairs(presetNames) do
+    local p = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = preset[2],
+        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(34, 30),
+        Text = "",
+    }, presetHolder)
+    corner(p, 8)
+    track(p.MouseButton1Click:Connect(function()
+        local h, s, v = preset[2]:ToHSV()
+        hue, saturation, brightness = h, s, v
+        updateTheme()
+        notify("Theme", preset[1] .. " aplicado.")
+    end))
 end
 
-local function hexToRgb(str)
-	if type(str) ~= "string" then return nil end
-	local clean = str:gsub("^%s*#", ""):gsub("%s*$", "")
-	if #clean ~= 6 or clean:match("[^0-9A-Fa-f]") then return nil end
-	local r = tonumber(clean:sub(1, 2), 16)
-	local g = tonumber(clean:sub(3, 4), 16)
-	local b = tonumber(clean:sub(5, 6), 16)
-	if not r or not g or not b then return nil end
-	return Color3.fromRGB(r, g, b)
-end
-
-local function createColorPickerCard(order, titleText, defaultColorTbl, getterTbl, setterTbl, presets)
-	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, 174)
-	card.LayoutOrder = order
-	card.BorderSizePixel = 0
-	card.Parent = appPage
-	round(card, 8)
-	bindTheme(card, "Card")
-
-	local header = Instance.new("TextLabel")
-	header.Size = UDim2.new(1, -135, 0, 20)
-	header.Position = UDim2.fromOffset(10, 8)
-	header.BackgroundTransparency = 1
-	header.Font = Enum.Font.GothamBold
-	header.TextSize = 12
-	header.TextXAlignment = Enum.TextXAlignment.Left
-	header.Text = titleText
-	header.Parent = card
-	bindTheme(header, "TextPrimary")
-
-	local resetBtn = Instance.new("TextButton")
-	resetBtn.Size = UDim2.fromOffset(72, 20)
-	resetBtn.Position = UDim2.new(1, -132, 0, 8)
-	resetBtn.BorderSizePixel = 0
-	resetBtn.Font = Enum.Font.GothamBold
-	resetBtn.TextSize = 10
-	resetBtn.Text = "Restablecer"
-	resetBtn.Parent = card
-	round(resetBtn, 5)
-	bindTheme(resetBtn, "Panel")
-	bindTheme(resetBtn, "TextMuted")
-
-	local hexBox = Instance.new("TextBox")
-	hexBox.Size = UDim2.fromOffset(54, 20)
-	hexBox.Position = UDim2.new(1, -56, 0, 8)
-	hexBox.BorderSizePixel = 0
-	hexBox.Font = Enum.Font.GothamBold
-	hexBox.TextSize = 10
-	hexBox.ClearTextOnFocus = false
-	hexBox.Text = "#000000"
-	hexBox.Parent = card
-	round(hexBox, 5)
-	bindTheme(hexBox, "Panel")
-	bindTheme(hexBox, "TextPrimary")
-
-	local svBox = Instance.new("Frame")
-	svBox.Size = UDim2.fromOffset(180, 96)
-	svBox.Position = UDim2.fromOffset(10, 34)
-	svBox.BorderSizePixel = 0
-	svBox.Parent = card
-	round(svBox, 6)
-
-	local svHueLayer = Instance.new("Frame")
-	svHueLayer.Size = UDim2.new(1, 0, 1, 0)
-	svHueLayer.BorderSizePixel = 0
-	svHueLayer.Parent = svBox
-	round(svHueLayer, 6)
-
-	local satGrad = Instance.new("UIGradient")
-	satGrad.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(1, 1, 1))
-	satGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0),
-		NumberSequenceKeypoint.new(1, 1)
-	})
-	satGrad.Parent = svHueLayer
-
-	local valLayer = Instance.new("Frame")
-	valLayer.Size = UDim2.new(1, 0, 1, 0)
-	valLayer.BorderSizePixel = 0
-	valLayer.BackgroundColor3 = Color3.new(0, 0, 0)
-	valLayer.Parent = svBox
-	round(valLayer, 6)
-
-	local valGrad = Instance.new("UIGradient")
-	valGrad.Rotation = 90
-	valGrad.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(1, 0)
-	})
-	valGrad.Parent = valLayer
-
-	local svCursor = Instance.new("Frame")
-	svCursor.Size = UDim2.fromOffset(10, 10)
-	svCursor.AnchorPoint = Vector2.new(0.5, 0.5)
-	svCursor.BackgroundColor3 = Color3.new(1, 1, 1)
-	svCursor.BorderSizePixel = 0
-	svCursor.ZIndex = 4
-	svCursor.Parent = svBox
-	round(svCursor, 5)
-
-	local hueBar = Instance.new("Frame")
-	hueBar.Size = UDim2.fromOffset(18, 96)
-	hueBar.Position = UDim2.fromOffset(198, 34)
-	hueBar.BorderSizePixel = 0
-	hueBar.Parent = card
-	round(hueBar, 6)
-
-	local hueGrad = Instance.new("UIGradient")
-	hueGrad.Rotation = 90
-	hueGrad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
-		ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
-		ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
-		ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
-		ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
-		ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
-		ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0))
-	})
-	hueGrad.Parent = hueBar
-
-	local hueCursor = Instance.new("Frame")
-	hueCursor.Size = UDim2.new(1, 2, 0, 4)
-	hueCursor.Position = UDim2.new(0, -1, 0, 0)
-	hueCursor.BackgroundColor3 = Color3.new(1, 1, 1)
-	hueCursor.BorderSizePixel = 0
-	hueCursor.ZIndex = 4
-	hueCursor.Parent = hueBar
-	round(hueCursor, 2)
-
-	local presetsHolder = Instance.new("Frame")
-	presetsHolder.Size = UDim2.new(1, -228, 0, 96)
-	presetsHolder.Position = UDim2.fromOffset(224, 34)
-	presetsHolder.BackgroundTransparency = 1
-	presetsHolder.Parent = card
-
-	local presetGrid = Instance.new("UIGridLayout")
-	presetGrid.CellSize = UDim2.fromOffset(26, 26)
-	presetGrid.CellPadding = UDim2.fromOffset(6, 6)
-	presetGrid.SortOrder = Enum.SortOrder.LayoutOrder
-	presetGrid.Parent = presetsHolder
-
-	local h, s, v = 0.6, 0.6, 0.8
-
-	local function syncFromConfig()
-		local c = rgbFromTable(getterTbl())
-		local ch, cs, cv = Color3.toHSV(c)
-		if cs > 0.01 then
-			h = ch
-		end
-		s = cs
-		v = cv
-
-		svHueLayer.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
-		svCursor.Position = UDim2.new(math.clamp(s, 0, 1), 0, math.clamp(1 - v, 0, 1), 0)
-		hueCursor.Position = UDim2.new(0, -1, math.clamp(h, 0, 1), -2)
-		hexBox.Text = rgbToHex(c)
-	end
-
-	local function commitHSV(persist)
-		local finalCol = Color3.fromHSV(
-			math.clamp(h, 0, 1),
-			math.clamp(s, 0, 1),
-			math.clamp(v, 0, 1)
-		)
-		setterTbl({
-			R = math.clamp(math.floor(finalCol.R * 255 + 0.5), 0, 255),
-			G = math.clamp(math.floor(finalCol.G * 255 + 0.5), 0, 255),
-			B = math.clamp(math.floor(finalCol.B * 255 + 0.5), 0, 255)
-		})
-		svHueLayer.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
-		svCursor.Position = UDim2.new(math.clamp(s, 0, 1), 0, math.clamp(1 - v, 0, 1), 0)
-		hueCursor.Position = UDim2.new(0, -1, math.clamp(h, 0, 1), -2)
-		hexBox.Text = rgbToHex(finalCol)
-		applyTheme()
-		if persist then
-			saveConfig()
-		end
-	end
-
-	for i, pCol in ipairs(presets) do
-		local pBtn = Instance.new("TextButton")
-		pBtn.LayoutOrder = i
-		pBtn.Text = ""
-		pBtn.BorderSizePixel = 0
-		pBtn.BackgroundColor3 = pCol
-		pBtn.Parent = presetsHolder
-		round(pBtn, 6)
-
-		pBtn.MouseButton1Click:Connect(function()
-			local ph, ps, pv = Color3.toHSV(pCol)
-			if ps > 0.01 then h = ph end
-			s = ps
-			v = pv
-			commitHSV(true)
-		end)
-	end
-
-	local draggingSV = false
-	local draggingHue = false
-
-	local function updateSVFromPos(pos)
-		local relX = math.clamp((pos.X - svBox.AbsolutePosition.X) / math.max(svBox.AbsoluteSize.X, 1), 0, 1)
-		local relY = math.clamp((pos.Y - svBox.AbsolutePosition.Y) / math.max(svBox.AbsoluteSize.Y, 1), 0, 1)
-		s = relX
-		v = 1 - relY
-		commitHSV(false)
-	end
-
-	local function updateHueFromPos(pos)
-		local relY = math.clamp((pos.Y - hueBar.AbsolutePosition.Y) / math.max(hueBar.AbsoluteSize.Y, 1), 0, 1)
-		h = relY
-		commitHSV(false)
-	end
-
-	svBox.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			draggingSV = true
-			updateSVFromPos(input.Position)
-		end
-	end)
-
-	hueBar.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			draggingHue = true
-			updateHueFromPos(input.Position)
-		end
-	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			if draggingSV then
-				updateSVFromPos(input.Position)
-			elseif draggingHue then
-				updateHueFromPos(input.Position)
-			end
-		end
-	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			if draggingSV then
-				draggingSV = false
-				commitHSV(true)
-			elseif draggingHue then
-				draggingHue = false
-				commitHSV(true)
-			end
-		end
-	end)
-
-	hexBox.FocusLost:Connect(function()
-		local parsed = hexToRgb(hexBox.Text)
-		if parsed then
-			local ph, ps, pv = Color3.toHSV(parsed)
-			if ps > 0.01 then h = ph end
-			s = ps
-			v = pv
-			commitHSV(true)
-		else
-			syncFromConfig()
-		end
-	end)
-
-	resetBtn.MouseButton1Click:Connect(function()
-		setterTbl(cloneColorTable(defaultColorTbl))
-		syncFromConfig()
-		applyTheme()
-		saveConfig()
-	end)
-
-	syncFromConfig()
-	return syncFromConfig
-end
-
-local syncAccentPicker = createColorPickerCard(
-	1,
-	"Color de acento",
-	DefaultConfig.AccentColor,
-	function() return Config.AccentColor end,
-	function(v) Config.AccentColor = v end,
-	{
-		Color3.fromRGB(78, 124, 214),
-		Color3.fromRGB(62, 168, 134),
-		Color3.fromRGB(142, 104, 214),
-		Color3.fromRGB(204, 132, 68),
-		Color3.fromRGB(196, 82, 96),
-		Color3.fromRGB(112, 132, 158)
-	}
-)
-
-local syncPanelPicker = createColorPickerCard(
-	2,
-	"Fondo del panel",
-	DefaultConfig.PanelColor,
-	function() return Config.PanelColor end,
-	function(v) Config.PanelColor = v end,
-	{
-		Color3.fromRGB(22, 24, 29),
-		Color3.fromRGB(28, 30, 36),
-		Color3.fromRGB(18, 22, 28),
-		Color3.fromRGB(34, 32, 30),
-		Color3.fromRGB(238, 240, 244),
-		Color3.fromRGB(224, 228, 234)
-	}
-)
-
-refreshAppearancePickers = function()
-	pcall(syncAccentPicker)
-	pcall(syncPanelPicker)
-end
-
---====================================================================
---  PÁGINA 4: UTILIDADES (RESETEO GLOBAL SINCRONIZADO)
---====================================================================
-local function resetAllConfig()
-	Config = createFreshConfig()
-	lastUpdatedWaypoint = nil
-	clearWaypointInput()
-	restoreNoclipParts()
-
-	local hum = getHumanoid()
-	if hum then
-		applyMovementToHumanoid(hum)
-	end
-
-	applySavedWaypointOrder(false)
-	saveConfig()
-	applyTheme()
-	refreshAppearancePickers()
-	rebuildWaypointList()
-	syncSortButtonLabel()
-	syncClearAllButton()
-end
-
-local resetRow = Instance.new("Frame")
-resetRow.Size = UDim2.new(1, 0, 0, 44)
-resetRow.LayoutOrder = 1
-resetRow.BorderSizePixel = 0
-resetRow.Parent = utilPage
-round(resetRow, 8)
-bindTheme(resetRow, "Card")
-
-local resetLbl = Instance.new("TextLabel")
-resetLbl.Size = UDim2.new(1, -138, 1, 0)
-resetLbl.Position = UDim2.fromOffset(12, 0)
-resetLbl.BackgroundTransparency = 1
-resetLbl.Font = Enum.Font.GothamMedium
-resetLbl.TextSize = 12
-resetLbl.TextXAlignment = Enum.TextXAlignment.Left
-resetLbl.Text = "Restablecer toda la configuración"
-resetLbl.Parent = resetRow
-bindTheme(resetLbl, "TextPrimary")
-
-local resetAllBtn = Instance.new("TextButton")
-resetAllBtn.Size = UDim2.fromOffset(114, 26)
-resetAllBtn.Position = UDim2.new(1, -124, 0.5, -13)
-resetAllBtn.BorderSizePixel = 0
-resetAllBtn.Font = Enum.Font.GothamBold
-resetAllBtn.TextSize = 11
-resetAllBtn.Text = "Restablecer todo"
-resetAllBtn.Parent = resetRow
-round(resetAllBtn, 6)
-bindTheme(resetAllBtn, "Accent")
-resetAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-
-resetAllBtn.MouseButton1Click:Connect(function()
-	resetAllConfig()
+addToggle(Settings, "Compact mode", "Reduce el espacio visual de algunos paneles.", Config.compact, function(enabled)
+    Config.compact = enabled
+    notify("Settings", enabled and "Modo compacto activado." or "Modo compacto desactivado.")
+end)
+addToggle(Settings, "Notifications", "Muestra avisos breves de NEXUS.", Config.notifications, function(enabled)
+    Config.notifications = enabled
+end)
+addAction(Settings, "Save configuration", "Guarda tema y preferencias en el entorno local.", "Save", saveConfig)
+addAction(Settings, "Load configuration", "Carga la última configuración guardada.", "Load", function()
+    if loadConfig() then
+        hue, saturation, brightness = getAccent():ToHSV()
+        updateTheme()
+        notify("Config Manager", "Configuración cargada.")
+    else
+        notify("Config Manager", "No hay una configuración compatible.")
+    end
+end)
+addAction(Settings, "Reset settings", "Restaura los valores predeterminados.", "Reset", function()
+    for key, value in pairs(DEFAULTS) do
+        if type(value) == "table" then Config[key] = table.clone(value) else Config[key] = value end
+    end
+    hue, saturation, brightness = getAccent():ToHSV()
+    updateTheme()
+    if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = Runtime.originalFov end
+    Crosshair.Visible = false
+    fpsValue.Visible = true
+    notify("Settings", "Preferencias restablecidas.")
 end)
 
---====================================================================
---  INICIALIZACIÓN FINAL Y SINCRONIZACIÓN
---====================================================================
-applySavedWaypointOrder(false)
-applyTheme()
-refreshAppearancePickers()
-rebuildWaypointList()
-syncSortButtonLabel()
-syncClearAllButton()
-selectPage("Movimiento")
+-- CREDITS
+section(Credits, "Credits", "Información del proyecto.")
+local creditsCard = card(Credits, 150)
+local creditBrand = label(creditsCard, "NEXUS  /  CONTROL SUITE", 14, COLORS.text, Enum.Font.GothamBold)
+creditBrand.Size = UDim2.new(1, 0, 0, 25)
+local creditVersion = label(creditsCard, "Version " .. VERSION, 10, getAccent(), Enum.Font.GothamSemibold)
+creditVersion.Position = UDim2.fromOffset(0, 29)
+creditVersion.Size = UDim2.new(1, 0, 0, 18)
+local creditText = label(creditsCard, "Diseño: NEXUS Project\nPlataforma: Roblox Lua\nInterfaz: mobile-first\n\nHerramientas locales y personalización de sesión.", 10, COLORS.muted)
+creditText.Position = UDim2.fromOffset(0, 54)
+creditText.Size = UDim2.new(1, 0, 0, 85)
+creditText.TextYAlignment = Enum.TextYAlignment.Top
+creditText.TextWrapped = true
+
+local disclaimer = card(Credits, 72)
+local disclaimerText = label(disclaimer, "NEXUS no incluye bypass de anti-cheat ni modificaciones no autorizadas de servidores. Usa herramientas de movimiento únicamente en experiencias propias o con permiso.", 9, COLORS.muted)
+disclaimerText.Size = UDim2.new(1, 0, 1, 0)
+disclaimerText.TextWrapped = true
+
+-- TAB STATE
+local function selectTab(name)
+    Runtime.activeTab = name
+    for pageName, page in pairs(Pages) do
+        page.Visible = pageName == name
+    end
+    for tabName, tab in pairs(TabButtons) do
+        tab.BackgroundColor3 = tabName == name and COLORS.panel3 or COLORS.panel
+        tab.TextColor3 = tabName == name and COLORS.text or COLORS.muted
+    end
+end
+selectTab("Overview")
+
+-- DRAG SUPPORT: header is the drag handle; touch and mouse supported.
+do
+    local dragging = false
+    local dragStart
+    local startPosition
+    track(Header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPosition = Main.Position
+            local ended
+            ended = input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    if ended then ended:Disconnect() end
+                end
+            end)
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            Main.Position = UDim2.new(
+                startPosition.X.Scale, startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
+            )
+        end
+    end))
+end
+
+local RestoreButton = create("TextButton", {
+    Name = "NexusRestore",
+    AnchorPoint = Vector2.new(1, 1),
+    Position = UDim2.new(1, -18, 1, -90),
+    Size = UDim2.fromOffset(52, 44),
+    BackgroundColor3 = COLORS.panel2,
+    BorderSizePixel = 0,
+    Text = "N",
+    TextColor3 = getAccent(),
+    TextSize = 17,
+    Font = Enum.Font.GothamBold,
+    Visible = false,
+    ZIndex = 30,
+}, ScreenGui)
+corner(RestoreButton, 12)
+track(RestoreButton.MouseButton1Click:Connect(function()
+    Runtime.minimized = false
+    Main.Visible = true
+    RestoreButton.Visible = false
+end))
+track(Minimize.MouseButton1Click:Connect(function()
+    Runtime.minimized = true
+    Main.Visible = false
+    RestoreButton.Visible = true
+end))
+track(Close.MouseButton1Click:Connect(function()
+    Runtime.alive = false
+    Runtime.antiIdle = false
+    if workspace.CurrentCamera then
+        workspace.CurrentCamera.FieldOfView = Runtime.originalFov
+    end
+    disconnectAll()
+    ScreenGui:Destroy()
+end))
+
+-- ANTI-IDLE: Roblox Idled event. This does not bypass anti-cheat.
+if LocalPlayer then
+    track(LocalPlayer.Idled:Connect(function()
+        if Runtime.antiIdle and Runtime.alive then
+            pcall(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new(0, 0))
+            end)
+        end
+    end))
+end
+
+-- LIVE SESSION DIAGNOSTICS
+track(RunService.RenderStepped:Connect(function(deltaTime)
+    if not Runtime.alive then return end
+    Runtime.frameCounter += 1
+    Runtime.fpsElapsed += deltaTime
+    if Runtime.fpsElapsed >= 0.5 then
+        Runtime.fps = math.floor(Runtime.frameCounter / Runtime.fpsElapsed + 0.5)
+        Runtime.frameCounter = 0
+        Runtime.fpsElapsed = 0
+        if fpsValue and fpsValue.Parent then
+            fpsValue.Text = Config.showFps and tostring(Runtime.fps) or "OFF"
+        end
+        local ping = "--"
+        pcall(function()
+            local network = Stats.Network.ServerStatsItem["Data Ping"]
+            ping = tostring(math.floor(network:GetValue() + 0.5)) .. " ms"
+        end)
+        if pingValue and pingValue.Parent then pingValue.Text = ping end
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if root and coordinateLabel and coordinateLabel.Parent then
+            local p = root.Position
+            coordinateLabel.Text = string.format("POSITION  X: %.1f   Y: %.1f   Z: %.1f", p.X, p.Y, p.Z)
+        end
+        coordinateLabel.Visible = Config.showCoordinates
+    end
+end))
+
+-- APPLY LOADED SETTINGS
+fpsValue.Visible = Config.showFps
+Crosshair.Visible = Config.crosshair
+if Config.customFov and workspace.CurrentCamera then
+    workspace.CurrentCamera.FieldOfView = Config.fov
+end
+if Config.antiIdle then Runtime.antiIdle = true end
+updateTheme()
+
+
+-- ============================================================================
+-- NEXUS 2.0 EXTENSION
+-- Profiles, command search, independent utility windows, diagnostics,
+-- module registry, hotkeys, color tools, theme import/export and log viewer.
+-- ============================================================================
+
+local NEXUS2 = {
+    version = "3.0.0",
+    profiles = {},
+    modules = {},
+    windows = {},
+    logs = {},
+    commands = {},
+    hotkeys = {},
+    searchResults = {},
+    selectedProfile = "Default",
+    searchQuery = "",
+    diagnostics = {},
+    destroyed = false,
+}
+
+local function safeString(value, fallback)
+    if value == nil then
+        return fallback or ""
+    end
+    local ok, result = pcall(tostring, value)
+    if ok then
+        return result
+    end
+    return fallback or ""
+end
+
+local function clampNumber(value, minimum, maximum, fallback)
+    local number = tonumber(value)
+    if not number or number ~= number then
+        return fallback or minimum
+    end
+    return math.clamp(number, minimum, maximum)
+end
+
+local function deepCopy(value, seen)
+    if type(value) ~= "table" then
+        return value
+    end
+    seen = seen or {}
+    if seen[value] then
+        return seen[value]
+    end
+    local result = {}
+    seen[value] = result
+    for key, child in pairs(value) do
+        result[deepCopy(key, seen)] = deepCopy(child, seen)
+    end
+    return result
+end
+
+local function tableCount(value)
+    local count = 0
+    if type(value) ~= "table" then
+        return count
+    end
+    for _ in pairs(value) do
+        count += 1
+    end
+    return count
+end
+
+local function sortedKeys(value)
+    local result = {}
+    if type(value) ~= "table" then
+        return result
+    end
+    for key in pairs(value) do
+        table.insert(result, key)
+    end
+    table.sort(result, function(a, b)
+        return safeString(a) < safeString(b)
+    end)
+    return result
+end
+
+local function trimText(value)
+    return safeString(value):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function normalizeSearch(value)
+    local normalized = string.lower(trimText(value))
+    normalized = normalized:gsub("[%c%p]", " ")
+    normalized = normalized:gsub("%s+", " ")
+    return normalized
+end
+
+local function startsWith(value, prefix)
+    return string.sub(value, 1, #prefix) == prefix
+end
+
+local function endsWith(value, suffix)
+    if suffix == "" then
+        return true
+    end
+    return string.sub(value, -#suffix) == suffix
+end
+
+local function containsText(value, query)
+    return string.find(string.lower(safeString(value)), string.lower(safeString(query)), 1, true) ~= nil
+end
+
+local function splitWords(value)
+    local words = {}
+    for word in string.gmatch(normalizeSearch(value), "%S+") do
+        table.insert(words, word)
+    end
+    return words
+end
+
+local function uniqueArray(values)
+    local output = {}
+    local seen = {}
+    for _, value in ipairs(values or {}) do
+        local key = safeString(value)
+        if not seen[key] then
+            seen[key] = true
+            table.insert(output, value)
+        end
+    end
+    return output
+end
+
+local function mergeTables(destination, source)
+    for key, value in pairs(source or {}) do
+        if type(value) == "table" and type(destination[key]) == "table" then
+            mergeTables(destination[key], value)
+        else
+            destination[key] = deepCopy(value)
+        end
+    end
+    return destination
+end
+
+local function isFiniteNumber(value)
+    local number = tonumber(value)
+    return number ~= nil and number == number and number ~= math.huge and number ~= -math.huge
+end
+
+local function rgbToHex(color)
+    local r = math.floor(math.clamp(color.R, 0, 1) * 255 + 0.5)
+    local g = math.floor(math.clamp(color.G, 0, 1) * 255 + 0.5)
+    local b = math.floor(math.clamp(color.B, 0, 1) * 255 + 0.5)
+    return string.format("#%02X%02X%02X", r, g, b)
+end
+
+local function hexToColor(value)
+    local hex = trimText(value):gsub("^#", "")
+    if #hex == 3 then
+        hex = hex:sub(1,1):rep(2) .. hex:sub(2,2):rep(2) .. hex:sub(3,3):rep(2)
+    end
+    if #hex ~= 6 or not hex:match("^[%x]+$") then
+        return nil
+    end
+    local r = tonumber(hex:sub(1, 2), 16)
+    local g = tonumber(hex:sub(3, 4), 16)
+    local b = tonumber(hex:sub(5, 6), 16)
+    return Color3.fromRGB(r, g, b)
+end
+
+local function colorToArray(color)
+    return {
+        math.floor(color.R * 255 + 0.5),
+        math.floor(color.G * 255 + 0.5),
+        math.floor(color.B * 255 + 0.5),
+    }
+end
+
+local function arrayToColor(values)
+    if type(values) ~= "table" then
+        return COLORS.accent
+    end
+    return Color3.fromRGB(
+        clampNumber(values[1], 0, 255, 143),
+        clampNumber(values[2], 0, 255, 115),
+        clampNumber(values[3], 0, 255, 210)
+    )
+end
+
+local function logEntry(level, title, message)
+    local entry = {
+        time = os.date("%H:%M:%S"),
+        level = safeString(level, "INFO"),
+        title = safeString(title, "NEXUS"),
+        message = safeString(message),
+    }
+    table.insert(NEXUS2.logs, entry)
+    while #NEXUS2.logs > 250 do
+        table.remove(NEXUS2.logs, 1)
+    end
+    if level == "ERROR" then
+        warn("[NEXUS][" .. entry.level .. "] " .. entry.title .. ": " .. entry.message)
+    end
+    return entry
+end
+
+local function reportError(context, err)
+    logEntry("ERROR", context, err)
+    notify("NEXUS error", safeString(context) .. ": " .. safeString(err), 4)
+end
+
+local function guarded(context, callback, ...)
+    local args = table.pack(...)
+    local result = table.pack(pcall(function()
+        return callback(table.unpack(args, 1, args.n))
+    end))
+    if not result[1] then
+        reportError(context, result[2])
+        return false, result[2]
+    end
+    return true, table.unpack(result, 2, result.n)
+end
+
+local function writeJson(path, value)
+    if type(writefile) ~= "function" then
+        return false, "writefile no disponible"
+    end
+    local encodedOk, encoded = pcall(function()
+        return HttpService:JSONEncode(value)
+    end)
+    if not encodedOk then
+        return false, encoded
+    end
+    local written, err = pcall(function()
+        writefile(path, encoded)
+    end)
+    return written, err
+end
+
+local function readJson(path)
+    if type(readfile) ~= "function" or type(isfile) ~= "function" then
+        return nil, "API de lectura no disponible"
+    end
+    local ok, result = pcall(function()
+        if not isfile(path) then
+            return nil
+        end
+        return HttpService:JSONDecode(readfile(path))
+    end)
+    if not ok then
+        return nil, result
+    end
+    return result
+end
+
+local function ensureFolder(path)
+    if type(makefolder) ~= "function" then
+        return false
+    end
+    local exists = type(isfolder) == "function" and isfolder(path)
+    if not exists then
+        local ok = pcall(makefolder, path)
+        return ok
+    end
+    return true
+end
+
+local PROFILE_FOLDER = "NEXUS/Profiles"
+local THEME_FOLDER = "NEXUS/Themes"
+local PROFILE_EXTENSION = ".json"
+local ACTIVE_PROFILE_PATH = "NEXUS/active_profile.json"
+
+local function validProfileName(name)
+    local cleaned = trimText(name)
+    if #cleaned < 1 or #cleaned > 32 then
+        return false, "El nombre debe tener entre 1 y 32 caracteres."
+    end
+    if cleaned:find("[/\\:*?\"<>|]") then
+        return false, "El nombre contiene caracteres no permitidos."
+    end
+    if cleaned == "." or cleaned == ".." then
+        return false, "Ese nombre está reservado."
+    end
+    return true, cleaned
+end
+
+local function profilePath(name)
+    local valid, cleaned = validProfileName(name)
+    if not valid then
+        return nil
+    end
+    return PROFILE_FOLDER .. "/" .. cleaned .. PROFILE_EXTENSION
+end
+
+local function snapshotConfig()
+    return {
+        version = NEXUS2.version,
+        savedAt = os.time(),
+        profile = NEXUS2.selectedProfile,
+        settings = deepCopy(Config),
+        window = {
+            positionXScale = Main.Position.X.Scale,
+            positionXOffset = Main.Position.X.Offset,
+            positionYScale = Main.Position.Y.Scale,
+            positionYOffset = Main.Position.Y.Offset,
+            minimized = Runtime.minimized,
+        },
+    }
+end
+
+local function applyConfigSnapshot(snapshot)
+    if type(snapshot) ~= "table" or type(snapshot.settings) ~= "table" then
+        return false, "Formato de perfil no válido."
+    end
+    for key, defaultValue in pairs(DEFAULTS) do
+        local candidate = snapshot.settings[key]
+        if candidate ~= nil then
+            if type(defaultValue) == "table" and type(candidate) == "table" then
+                Config[key] = deepCopy(candidate)
+            elseif type(candidate) == type(defaultValue) then
+                Config[key] = candidate
+            end
+        end
+    end
+    hue, saturation, brightness = getAccent():ToHSV()
+    updateTheme()
+    Crosshair.Visible = Config.crosshair == true
+    fpsValue.Visible = Config.showFps ~= false
+    coordinateLabel.Visible = Config.showCoordinates ~= false
+    if workspace.CurrentCamera then
+        workspace.CurrentCamera.FieldOfView = Config.customFov and Config.fov or Runtime.originalFov
+    end
+    if snapshot.window then
+        local position = snapshot.window
+        Main.Position = UDim2.new(
+            clampNumber(position.positionXScale, 0, 1, 0.5),
+            clampNumber(position.positionXOffset, -4000, 4000, 0),
+            clampNumber(position.positionYScale, 0, 1, 0.5),
+            clampNumber(position.positionYOffset, -4000, 4000, 0)
+        )
+    end
+    return true
+end
+
+local function saveProfile(name)
+    local valid, cleaned = validProfileName(name)
+    if not valid then
+        return false, cleaned
+    end
+    if not ensureFolder("NEXUS") or not ensureFolder(PROFILE_FOLDER) then
+        return false, "No se pudo crear la carpeta de perfiles."
+    end
+    local path = profilePath(cleaned)
+    local snapshot = snapshotConfig()
+    snapshot.profile = cleaned
+    local ok, err = writeJson(path, snapshot)
+    if not ok then
+        return false, safeString(err, "No se pudo escribir el archivo.")
+    end
+    NEXUS2.selectedProfile = cleaned
+    writeJson(ACTIVE_PROFILE_PATH, {name = cleaned, updatedAt = os.time()})
+    logEntry("INFO", "Profile saved", cleaned)
+    return true, cleaned
+end
+
+local function loadProfile(name)
+    local valid, cleaned = validProfileName(name)
+    if not valid then
+        return false, cleaned
+    end
+    local snapshot, err = readJson(profilePath(cleaned))
+    if not snapshot then
+        return false, safeString(err, "El perfil no existe.")
+    end
+    local ok, reason = applyConfigSnapshot(snapshot)
+    if not ok then
+        return false, reason
+    end
+    NEXUS2.selectedProfile = cleaned
+    logEntry("INFO", "Profile loaded", cleaned)
+    return true, cleaned
+end
+
+local function deleteProfile(name)
+    local valid, cleaned = validProfileName(name)
+    if not valid then
+        return false, cleaned
+    end
+    local path = profilePath(cleaned)
+    if type(delfile) ~= "function" or type(isfile) ~= "function" then
+        return false, "El entorno no permite eliminar archivos."
+    end
+    if not isfile(path) then
+        return false, "El perfil no existe."
+    end
+    local ok, err = pcall(delfile, path)
+    if not ok then
+        return false, safeString(err)
+    end
+    logEntry("INFO", "Profile deleted", cleaned)
+    return true
+end
+
+local function listProfiles()
+    local names = {"Default"}
+    if type(listfiles) ~= "function" then
+        return names
+    end
+    local ok, files = pcall(listfiles, PROFILE_FOLDER)
+    if not ok or type(files) ~= "table" then
+        return names
+    end
+    for _, path in ipairs(files) do
+        local fileName = safeString(path):match("([^/\\]+)%.json$")
+        if fileName then
+            table.insert(names, fileName)
+        end
+    end
+    return uniqueArray(names)
+end
+
+local function exportProfile(name)
+    local valid, cleaned = validProfileName(name)
+    if not valid then
+        return nil, cleaned
+    end
+    local snapshot = snapshotConfig()
+    snapshot.profile = cleaned
+    local ok, encoded = pcall(function()
+        return HttpService:JSONEncode(snapshot)
+    end)
+    if not ok then
+        return nil, encoded
+    end
+    return encoded
+end
+
+local function importProfile(encoded, targetName)
+    if type(encoded) ~= "string" or #encoded > 200000 then
+        return false, "El texto de importación no es válido o es demasiado grande."
+    end
+    local decodedOk, snapshot = pcall(function()
+        return HttpService:JSONDecode(encoded)
+    end)
+    if not decodedOk or type(snapshot) ~= "table" then
+        return false, "No se pudo interpretar el JSON."
+    end
+    local valid, cleaned = validProfileName(targetName)
+    if not valid then
+        return false, cleaned
+    end
+    snapshot.profile = cleaned
+    if not ensureFolder("NEXUS") or not ensureFolder(PROFILE_FOLDER) then
+        return false, "No se pudo preparar la carpeta."
+    end
+    local written, err = writeJson(profilePath(cleaned), snapshot)
+    if not written then
+        return false, safeString(err)
+    end
+    return true, cleaned
+end
+
+local function createProfilePage()
+    local page = createPage("Profiles")
+    section(page, "Profile manager", "Guarda y recupera configuraciones completas.")
+    local nameBox = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "Nombre del perfil",
+        Text = NEXUS2.selectedProfile,
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 38),
+    }, page)
+    corner(nameBox, 8)
+    padding(nameBox, 12, 12, 0, 0)
+    addAction(page, "Guardar perfil", "Guarda todos los ajustes actuales.", "Guardar", function()
+        local ok, result = saveProfile(nameBox.Text)
+        notify("Profiles", ok and ("Guardado: " .. result) or result, 3)
+    end)
+    addAction(page, "Cargar perfil", "Aplica los ajustes del perfil seleccionado.", "Cargar", function()
+        local ok, result = loadProfile(nameBox.Text)
+        notify("Profiles", ok and ("Cargado: " .. result) or result, 3)
+    end)
+    addAction(page, "Eliminar perfil", "Elimina el archivo del perfil seleccionado.", "Eliminar", function()
+        local ok, result = deleteProfile(nameBox.Text)
+        notify("Profiles", ok and "Perfil eliminado." or result, 3)
+    end)
+    addAction(page, "Exportar JSON", "Copia una copia portable al portapapeles si está disponible.", "Exportar", function()
+        local encoded, err = exportProfile(nameBox.Text)
+        if not encoded then
+            notify("Profiles", safeString(err), 3)
+            return
+        end
+        if type(setclipboard) == "function" then
+            local copied = pcall(setclipboard, encoded)
+            notify("Profiles", copied and "JSON copiado." or "No se pudo copiar.", 3)
+        else
+            notify("Profiles", "Este executor no ofrece portapapeles.", 3)
+        end
+    end)
+    local profileList = card(page, 132)
+    local listTitle = label(profileList, "PERFILES DISPONIBLES", 9, COLORS.muted, Enum.Font.GothamSemibold)
+    listTitle.Size = UDim2.new(1, 0, 0, 16)
+    local listText = label(profileList, "", 9, COLORS.text)
+    listText.Position = UDim2.fromOffset(0, 23)
+    listText.Size = UDim2.new(1, 0, 1, -23)
+    listText.TextYAlignment = Enum.TextYAlignment.Top
+    listText.TextWrapped = true
+    local function refresh()
+        listText.Text = table.concat(listProfiles(), "\n")
+    end
+    addAction(page, "Actualizar lista", "Vuelve a leer los archivos de perfiles.", "Actualizar", refresh)
+    refresh()
+    return page
+end
+
+local function createSearchPage()
+    local page = createPage("Search")
+    section(page, "Command search", "Encuentra herramientas y ajustes por nombre.")
+    local searchBox = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "Buscar: tema, perfil, diagnóstico...",
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 40),
+    }, page)
+    corner(searchBox, 8)
+    padding(searchBox, 12, 12, 0, 0)
+    local resultCard = card(page, 260)
+    local resultTitle = label(resultCard, "RESULTADOS", 9, COLORS.muted, Enum.Font.GothamSemibold)
+    resultTitle.Size = UDim2.new(1, 0, 0, 17)
+    local resultHolder = create("ScrollingFrame", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 24),
+        Size = UDim2.new(1, 0, 1, -24),
+        CanvasSize = UDim2.new(),
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = getAccent(),
+    }, resultCard)
+    local resultLayout = create("UIListLayout", {
+        Padding = UDim.new(0, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, resultHolder)
+    local function renderResults(query)
+        for _, child in ipairs(resultHolder:GetChildren()) do
+            if child:IsA("TextButton") or child:IsA("TextLabel") then
+                child:Destroy()
+            end
+        end
+        local normalized = normalizeSearch(query)
+        local count = 0
+        for _, command in ipairs(NEXUS2.commands) do
+            local haystack = normalizeSearch(command.name .. " " .. command.description .. " " .. command.category)
+            if normalized == "" or containsText(haystack, normalized) then
+                count += 1
+                local resultButton = create("TextButton", {
+                    AutoButtonColor = false,
+                    BackgroundColor3 = COLORS.panel3,
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(1, -4, 0, 42),
+                    Text = command.name .. "   /   " .. command.category,
+                    TextColor3 = COLORS.text,
+                    TextSize = 10,
+                    Font = Enum.Font.GothamMedium,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                }, resultHolder)
+                padding(resultButton, 10, 8, 0, 0)
+                corner(resultButton, 7)
+                track(resultButton.MouseButton1Click:Connect(function()
+                    if command.action then
+                        guarded("Search/" .. command.name, command.action)
+                    end
+                end))
+            end
+        end
+        if count == 0 then
+            local empty = label(resultHolder, "No se encontraron resultados.", 10, COLORS.muted)
+            empty.Size = UDim2.new(1, 0, 0, 30)
+        end
+        task.defer(function()
+            resultHolder.CanvasSize = UDim2.fromOffset(0, resultLayout.AbsoluteContentSize.Y + 8)
+        end)
+    end
+    track(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        renderResults(searchBox.Text)
+    end))
+    renderResults("")
+    return page
+end
+
+local function createDiagnosticsPage()
+    local page = createPage("Diagnostics")
+    section(page, "Diagnostics", "Estado de servicios, interfaz y persistencia.")
+    local summary = card(page, 100)
+    local summaryTitle = label(summary, "SYSTEM REPORT", 10, COLORS.text, Enum.Font.GothamSemibold)
+    summaryTitle.Size = UDim2.new(1, 0, 0, 18)
+    local summaryBody = label(summary, "Esperando diagnóstico...", 9, COLORS.muted)
+    summaryBody.Position = UDim2.fromOffset(0, 25)
+    summaryBody.Size = UDim2.new(1, 0, 0, 65)
+    summaryBody.TextWrapped = true
+    local checks = {
+        {"Player service", function() return Players.LocalPlayer ~= nil end},
+        {"Player GUI", function() return PlayerGui ~= nil and PlayerGui.Parent ~= nil end},
+        {"Current camera", function() return workspace.CurrentCamera ~= nil end},
+        {"RunService", function() return RunService ~= nil end},
+        {"Input service", function() return UserInputService ~= nil end},
+        {"HTTP service", function() return HttpService ~= nil end},
+        {"File read API", function() return type(readfile) == "function" end},
+        {"File write API", function() return type(writefile) == "function" end},
+        {"Folder API", function() return type(makefolder) == "function" end},
+        {"Clipboard API", function() return type(setclipboard) == "function" end},
+        {"Touch support", function() return UserInputService.TouchEnabled end},
+        {"Keyboard support", function() return UserInputService.KeyboardEnabled end},
+    }
+    local reportHolder = card(page, 250)
+    local reportTitle = label(reportHolder, "CHECKS", 9, COLORS.muted, Enum.Font.GothamSemibold)
+    reportTitle.Size = UDim2.new(1, 0, 0, 17)
+    local reportText = label(reportHolder, "", 9, COLORS.text)
+    reportText.Position = UDim2.fromOffset(0, 23)
+    reportText.Size = UDim2.new(1, 0, 1, -23)
+    reportText.TextYAlignment = Enum.TextYAlignment.Top
+    reportText.TextWrapped = true
+    local function runDiagnostics()
+        local passed = 0
+        local lines = {}
+        table.clear(NEXUS2.diagnostics)
+        for _, check in ipairs(checks) do
+            local ok, result = pcall(check[2])
+            local status = ok and result == true
+            if status then passed += 1 end
+            local record = {
+                name = check[1],
+                passed = status,
+                detail = status and "Available" or (ok and "Not available" or safeString(result)),
+            }
+            table.insert(NEXUS2.diagnostics, record)
+            table.insert(lines, (status and "[OK] " or "[--] ") .. check[1] .. "  |  " .. record.detail)
+        end
+        summaryBody.Text = tostring(passed) .. " / " .. tostring(#checks) .. " comprobaciones disponibles.\nLua: " .. _VERSION .. "\nPlaceId: " .. tostring(game.PlaceId)
+        reportText.Text = table.concat(lines, "\n")
+        logEntry("INFO", "Diagnostics", tostring(passed) .. "/" .. tostring(#checks) .. " checks")
+    end
+    addAction(page, "Ejecutar diagnóstico", "Comprueba las APIs disponibles sin modificarlas.", "Ejecutar", runDiagnostics)
+    addAction(page, "Limpiar registros", "Borra el historial local de eventos de NEXUS.", "Limpiar", function()
+        table.clear(NEXUS2.logs)
+        notify("Diagnostics", "Registros limpiados.")
+    end)
+    runDiagnostics()
+    return page
+end
+
+local function createLogPage()
+    local page = createPage("Logs")
+    section(page, "Event log", "Historial local de eventos y errores.")
+    local logCard = card(page, 290)
+    local logText = label(logCard, "", 9, COLORS.muted)
+    logText.Size = UDim2.new(1, 0, 1, 0)
+    logText.TextYAlignment = Enum.TextYAlignment.Top
+    logText.TextWrapped = true
+    local function refreshLogs()
+        local lines = {}
+        for index = math.max(1, #NEXUS2.logs - 21), #NEXUS2.logs do
+            local item = NEXUS2.logs[index]
+            table.insert(lines, string.format("[%s] %s / %s: %s", item.time, item.level, item.title, item.message))
+        end
+        logText.Text = #lines > 0 and table.concat(lines, "\n") or "Todavía no hay eventos."
+    end
+    addAction(page, "Actualizar registros", "Muestra los eventos más recientes.", "Actualizar", refreshLogs)
+    addAction(page, "Exportar registros", "Copia el historial como texto si el portapapeles existe.", "Copiar", function()
+        local lines = {}
+        for _, item in ipairs(NEXUS2.logs) do
+            table.insert(lines, string.format("[%s] %s | %s | %s", item.time, item.level, item.title, item.message))
+        end
+        local content = table.concat(lines, "\n")
+        if type(setclipboard) == "function" then
+            pcall(setclipboard, content)
+            notify("Logs", "Historial enviado al portapapeles.")
+        else
+            notify("Logs", "Portapapeles no disponible.")
+        end
+    end)
+    refreshLogs()
+    return page
+end
+
+local function registerModule(id, metadata)
+    assert(type(id) == "string" and id ~= "", "Module id required")
+    assert(type(metadata) == "table", "Module metadata required")
+    if NEXUS2.modules[id] then
+        return false, "El módulo ya está registrado."
+    end
+    NEXUS2.modules[id] = {
+        id = id,
+        name = metadata.name or id,
+        description = metadata.description or "",
+        category = metadata.category or "General",
+        enabled = metadata.enabled == true,
+        available = metadata.available ~= false,
+        reason = metadata.reason,
+        activate = metadata.activate,
+        deactivate = metadata.deactivate,
+        createdAt = os.clock(),
+    }
+    return true
+end
+
+local function setModuleEnabled(id, enabled)
+    local module = NEXUS2.modules[id]
+    if not module then
+        return false, "Módulo desconocido."
+    end
+    if not module.available then
+        return false, module.reason or "Módulo no disponible."
+    end
+    if module.enabled == (enabled == true) then
+        return true
+    end
+    local callback = enabled and module.activate or module.deactivate
+    if callback then
+        local ok, err = guarded("Module/" .. id, callback)
+        if not ok then
+            return false, safeString(err)
+        end
+    end
+    module.enabled = enabled == true
+    logEntry("INFO", "Module state", id .. " = " .. tostring(module.enabled))
+    return true
+end
+
+local function getModuleState(id)
+    local module = NEXUS2.modules[id]
+    return module and module.enabled or false
+end
+
+local function listModules(category)
+    local result = {}
+    for _, module in pairs(NEXUS2.modules) do
+        if not category or module.category == category then
+            table.insert(result, module)
+        end
+    end
+    table.sort(result, function(a, b)
+        return a.name < b.name
+    end)
+    return result
+end
+
+local function registerCommand(name, category, description, action, keywords)
+    table.insert(NEXUS2.commands, {
+        name = name,
+        category = category,
+        description = description,
+        action = action,
+        keywords = keywords or {},
+    })
+end
+
+local function createModulePage()
+    local page = createPage("Modules")
+    section(page, "Module manager", "Activa o desactiva herramientas locales disponibles.")
+    local moduleCard = card(page, 270)
+    local moduleTitle = label(moduleCard, "REGISTERED MODULES", 9, COLORS.muted, Enum.Font.GothamSemibold)
+    moduleTitle.Size = UDim2.new(1, 0, 0, 17)
+    local moduleList = create("ScrollingFrame", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 24),
+        Size = UDim2.new(1, 0, 1, -24),
+        CanvasSize = UDim2.new(),
+        ScrollBarThickness = 3,
+    }, moduleCard)
+    local moduleLayout = create("UIListLayout", {
+        Padding = UDim.new(0, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, moduleList)
+    local function refresh()
+        for _, child in ipairs(moduleList:GetChildren()) do
+            if child:IsA("GuiObject") and not child:IsA("UIListLayout") then
+                child:Destroy()
+            end
+        end
+        for _, module in ipairs(listModules()) do
+            local row = create("TextButton", {
+                AutoButtonColor = false,
+                BackgroundColor3 = COLORS.panel3,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, -4, 0, 43),
+                Text = (module.enabled and "●  " or "○  ") .. module.name,
+                TextColor3 = module.available and COLORS.text or COLORS.muted,
+                TextSize = 10,
+                Font = Enum.Font.GothamMedium,
+                TextXAlignment = Enum.TextXAlignment.Left,
+            }, moduleList)
+            padding(row, 10, 8, 0, 0)
+            corner(row, 7)
+            track(row.MouseButton1Click:Connect(function()
+                local ok, err = setModuleEnabled(module.id, not module.enabled)
+                notify("Modules", ok and (module.name .. (module.enabled and " activado." or " desactivado.")) or err, 3)
+                refresh()
+            end))
+        end
+        task.defer(function()
+            moduleList.CanvasSize = UDim2.fromOffset(0, moduleLayout.AbsoluteContentSize.Y + 8)
+        end)
+    end
+    addAction(page, "Actualizar módulos", "Reconstruye la lista de módulos.", "Actualizar", refresh)
+    refresh()
+    return page
+end
+
+local function createThemePage()
+    local page = createPage("Themes")
+    section(page, "Theme studio", "Edita, exporta e importa el color de acento.")
+    local hexBox = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "#8F73D2",
+        Text = rgbToHex(getAccent()),
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 11,
+        Font = Enum.Font.Code,
+        Size = UDim2.new(1, 0, 0, 38),
+    }, page)
+    corner(hexBox, 8)
+    padding(hexBox, 12, 12, 0, 0)
+    local rgbBox = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "143, 115, 210",
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 11,
+        Font = Enum.Font.Code,
+        Size = UDim2.new(1, 0, 0, 38),
+    }, page)
+    corner(rgbBox, 8)
+    padding(rgbBox, 12, 12, 0, 0)
+    local preview = card(page, 56)
+    local previewSwatch = create("Frame", {
+        BackgroundColor3 = getAccent(),
+        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(36, 36),
+    }, preview)
+    corner(previewSwatch, 8)
+    local previewLabel = label(preview, rgbToHex(getAccent()), 11, COLORS.text, Enum.Font.Code)
+    previewLabel.Position = UDim2.fromOffset(48, 0)
+    previewLabel.Size = UDim2.new(1, -48, 1, 0)
+    local function applyColor(color)
+        local h, s, v = color:ToHSV()
+        hue, saturation, brightness = h, s, v
+        Config.accent = colorToArray(color)
+        updateTheme()
+        previewSwatch.BackgroundColor3 = color
+        previewLabel.Text = rgbToHex(color)
+        hexBox.Text = rgbToHex(color)
+        rgbBox.Text = table.concat(colorToArray(color), ", ")
+    end
+    addAction(page, "Aplicar HEX", "Acepta códigos #RRGGBB y #RGB.", "Aplicar", function()
+        local color = hexToColor(hexBox.Text)
+        if not color then
+            notify("Theme Studio", "Código HEX inválido.")
+            return
+        end
+        applyColor(color)
+    end)
+    addAction(page, "Aplicar RGB", "Introduce tres valores entre 0 y 255.", "Aplicar", function()
+        local parts = {}
+        for value in string.gmatch(rgbBox.Text, "%d+") do
+            table.insert(parts, tonumber(value))
+        end
+        if #parts ~= 3 or parts[1] > 255 or parts[2] > 255 or parts[3] > 255 then
+            notify("Theme Studio", "Formato RGB inválido.")
+            return
+        end
+        applyColor(Color3.fromRGB(parts[1], parts[2], parts[3]))
+    end)
+    addAction(page, "Guardar tema", "Guarda el color actual como tema JSON.", "Guardar", function()
+        if not ensureFolder("NEXUS") or not ensureFolder(THEME_FOLDER) then
+            notify("Theme Studio", "No se pudo crear la carpeta.")
+            return
+        end
+        local path = THEME_FOLDER .. "/Custom.json"
+        local ok, err = writeJson(path, {name = "Custom", accent = Config.accent, savedAt = os.time()})
+        notify("Theme Studio", ok and "Tema guardado." or safeString(err), 3)
+    end)
+    addAction(page, "Copiar HEX", "Copia el código del color actual.", "Copiar", function()
+        if type(setclipboard) == "function" then
+            pcall(setclipboard, rgbToHex(getAccent()))
+            notify("Theme Studio", "HEX copiado.")
+        else
+            notify("Theme Studio", "Portapapeles no disponible.")
+        end
+    end)
+    return page
+end
+
+local function createUtilityWindow(name, subtitle, width, height)
+    if NEXUS2.windows[name] and NEXUS2.windows[name].root.Parent then
+        NEXUS2.windows[name].root.Visible = true
+        return NEXUS2.windows[name]
+    end
+    local root = create("Frame", {
+        Name = "NexusWindow_" .. name:gsub("%W", ""),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(width or 300, height or 230),
+        BackgroundColor3 = COLORS.background,
+        BorderSizePixel = 0,
+        ZIndex = 40,
+    }, ScreenGui)
+    corner(root, 11)
+    local top = create("Frame", {
+        BackgroundColor3 = COLORS.panel,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 42),
+        ZIndex = 41,
+    }, root)
+    corner(top, 11)
+    local title = label(top, name, 11, COLORS.text, Enum.Font.GothamSemibold)
+    title.Position = UDim2.fromOffset(12, 0)
+    title.Size = UDim2.new(1, -55, 1, 0)
+    title.ZIndex = 42
+    local close = create("TextButton", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -34, 0, 7),
+        Size = UDim2.fromOffset(26, 26),
+        Text = "×",
+        TextColor3 = COLORS.muted,
+        TextSize = 16,
+        ZIndex = 42,
+    }, top)
+    corner(close, 7)
+    local body = create("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(10, 51),
+        Size = UDim2.new(1, -20, 1, -61),
+        ZIndex = 41,
+    }, root)
+    track(close.MouseButton1Click:Connect(function()
+        root.Visible = false
+    end))
+    local dragging = false
+    local dragStart = nil
+    local original = nil
+    track(top.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            original = root.Position
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - dragStart
+            root.Position = UDim2.new(original.X.Scale, original.X.Offset + delta.X, original.Y.Scale, original.Y.Offset + delta.Y)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end))
+    local window = {root = root, body = body, title = title, subtitle = subtitle}
+    NEXUS2.windows[name] = window
+    return window
+end
+
+local function openQuickNotes()
+    local window = createUtilityWindow("Quick Notes", "Notas locales", 310, 250)
+    for _, child in ipairs(window.body:GetChildren()) do
+        child:Destroy()
+    end
+    local note = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        MultiLine = true,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        PlaceholderText = "Escribe una nota local...",
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 11,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.fromScale(1, 1),
+    }, window.body)
+    corner(note, 8)
+    padding(note, 10, 10, 9, 9)
+    window.root.Visible = true
+    return window
+end
+
+local function openSessionInfo()
+    local window = createUtilityWindow("Session Info", "Información de sesión", 300, 190)
+    for _, child in ipairs(window.body:GetChildren()) do
+        child:Destroy()
+    end
+    local info = label(window.body, "", 10, COLORS.muted)
+    info.Size = UDim2.fromScale(1, 1)
+    info.TextYAlignment = Enum.TextYAlignment.Top
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+    info.Text = table.concat({
+        "Player: " .. LocalPlayer.Name,
+        "Display: " .. LocalPlayer.DisplayName,
+        "UserId: " .. tostring(LocalPlayer.UserId),
+        "PlaceId: " .. tostring(game.PlaceId),
+        "JobId: " .. tostring(game.JobId),
+        "Health: " .. tostring(humanoid and math.floor(humanoid.Health) or "N/A"),
+        "Position: " .. tostring(rootPart and rootPart.Position or "N/A"),
+    }, "\n")
+    window.root.Visible = true
+    return window
+end
+
+local function openColorWheel()
+    local window = createUtilityWindow("Color Studio", "Selector HSV", 310, 330)
+    for _, child in ipairs(window.body:GetChildren()) do
+        child:Destroy()
+    end
+    local wheel = create("ImageButton", {
+        BackgroundColor3 = Color3.fromRGB(32, 32, 38),
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Image = "",
+        Size = UDim2.fromOffset(170, 170),
+        Position = UDim2.fromOffset(0, 0),
+    }, window.body)
+    corner(wheel, 100)
+    local wheelHint = label(window.body, "Toca el círculo para seleccionar el tono.", 9, COLORS.muted)
+    wheelHint.Position = UDim2.fromOffset(0, 176)
+    wheelHint.Size = UDim2.new(1, 0, 0, 20)
+    local hueBar = create("Frame", {
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 207),
+        Size = UDim2.new(1, 0, 0, 8),
+    }, window.body)
+    corner(hueBar, 5)
+    local satBar = create("Frame", {
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 230),
+        Size = UDim2.new(1, 0, 0, 8),
+    }, window.body)
+    corner(satBar, 5)
+    local valueBar = create("Frame", {
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 253),
+        Size = UDim2.new(1, 0, 0, 8),
+    }, window.body)
+    corner(valueBar, 5)
+    local swatch = create("Frame", {
+        BackgroundColor3 = getAccent(),
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -48, 0, 0),
+        Size = UDim2.fromOffset(38, 38),
+    }, window.body)
+    corner(swatch, 8)
+    local function commitHSV()
+        local color = Color3.fromHSV(hue, saturation, brightness)
+        Config.accent = colorToArray(color)
+        updateTheme()
+        swatch.BackgroundColor3 = color
+    end
+    local function addWheelInput(guiObject, callback)
+        track(guiObject.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                callback(input.Position)
+            end
+        end))
+        track(UserInputService.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch and input.UserInputState == Enum.UserInputState.Change then
+                callback(input.Position)
+            end
+        end))
+    end
+    addWheelInput(wheel, function(position)
+        local center = wheel.AbsolutePosition + wheel.AbsoluteSize / 2
+        local delta = position - center
+        local radius = math.min(wheel.AbsoluteSize.X, wheel.AbsoluteSize.Y) / 2
+        local distance = math.min(delta.Magnitude / radius, 1)
+        hue = (math.atan2(delta.Y, delta.X) / (math.pi * 2)) % 1
+        saturation = distance
+        commitHSV()
+    end)
+    addWheelInput(hueBar, function(position)
+        hue = math.clamp((position.X - hueBar.AbsolutePosition.X) / hueBar.AbsoluteSize.X, 0, 1)
+        commitHSV()
+    end)
+    addWheelInput(satBar, function(position)
+        saturation = math.clamp((position.X - satBar.AbsolutePosition.X) / satBar.AbsoluteSize.X, 0, 1)
+        commitHSV()
+    end)
+    addWheelInput(valueBar, function(position)
+        brightness = math.clamp((position.X - valueBar.AbsolutePosition.X) / valueBar.AbsoluteSize.X, 0, 1)
+        commitHSV()
+    end)
+    window.root.Visible = true
+    return window
+end
+
+local function createHotkeyPage()
+    local page = createPage("Hotkeys")
+    section(page, "Touch shortcuts", "Atajos configurables para abrir paneles.")
+    local shortcutCard = card(page, 90)
+    local shortcutText = label(shortcutCard, "Toggle UI: RightControl (teclado)\nMobile: usa el botón flotante N.", 10, COLORS.muted)
+    shortcutText.Size = UDim2.fromScale(1, 1)
+    addAction(page, "Abrir Quick Notes", "Abre una ventana independiente de notas.", "Abrir", openQuickNotes)
+    addAction(page, "Abrir Session Info", "Muestra información de la sesión actual.", "Abrir", openSessionInfo)
+    addAction(page, "Abrir Color Studio", "Abre el selector HSV independiente.", "Abrir", openColorWheel)
+    return page
+end
+
+local function bindKeyboardShortcuts()
+    track(UserInputService.InputBegan:Connect(function(input, processed)
+        if processed then
+            return
+        end
+        if input.KeyCode == Enum.KeyCode.RightControl then
+            Main.Visible = not Main.Visible
+            RestoreButton.Visible = not Main.Visible
+        elseif input.KeyCode == Enum.KeyCode.F6 then
+            openQuickNotes()
+        elseif input.KeyCode == Enum.KeyCode.F7 then
+            openSessionInfo()
+        elseif input.KeyCode == Enum.KeyCode.F8 then
+            openColorWheel()
+        end
+    end))
+end
+
+local function applyPresetColor(name, color)
+    local h, s, v = color:ToHSV()
+    hue, saturation, brightness = h, s, v
+    Config.accent = colorToArray(color)
+    updateTheme()
+    logEntry("INFO", "Theme preset", name)
+end
+
+local THEME_PRESETS = {
+    Graphite = Color3.fromRGB(143, 115, 210),
+    Slate = Color3.fromRGB(116, 137, 164),
+    Ocean = Color3.fromRGB(84, 132, 178),
+    Forest = Color3.fromRGB(91, 145, 119),
+    Plum = Color3.fromRGB(151, 111, 170),
+    Clay = Color3.fromRGB(174, 119, 101),
+    Sand = Color3.fromRGB(173, 151, 112),
+    Ice = Color3.fromRGB(119, 164, 177),
+    Steel = Color3.fromRGB(128, 139, 151),
+    Moss = Color3.fromRGB(133, 145, 94),
+    Berry = Color3.fromRGB(170, 103, 132),
+    Smoke = Color3.fromRGB(132, 132, 139),
+}
+
+local function createPresetPage()
+    local page = createPage("Preset Themes")
+    section(page, "Theme presets", "Paletas suaves para cambiar el acento.")
+    for name, color in pairs(THEME_PRESETS) do
+        addAction(page, name, rgbToHex(color), "Aplicar", function()
+            applyPresetColor(name, color)
+        end)
+    end
+    return page
+end
+
+local function registerBuiltInModules()
+    registerModule("anti_idle", {
+        name = "Anti-idle",
+        category = "Session",
+        description = "Responde al evento local de inactividad.",
+        enabled = Runtime.antiIdle,
+        activate = function() Runtime.antiIdle = true end,
+        deactivate = function() Runtime.antiIdle = false end,
+    })
+    registerModule("fps_counter", {
+        name = "FPS counter",
+        category = "Diagnostics",
+        description = "Muestra FPS en Overview.",
+        enabled = Config.showFps,
+        activate = function() Config.showFps = true; fpsValue.Visible = true end,
+        deactivate = function() Config.showFps = false; fpsValue.Visible = false end,
+    })
+    registerModule("crosshair", {
+        name = "Crosshair",
+        category = "Visuals",
+        description = "Punto central de pantalla.",
+        enabled = Config.crosshair,
+        activate = function() Config.crosshair = true; Crosshair.Visible = true end,
+        deactivate = function() Config.crosshair = false; Crosshair.Visible = false end,
+    })
+    registerModule("custom_fov", {
+        name = "Custom FOV",
+        category = "Visuals",
+        description = "Campo de visión local.",
+        enabled = Config.customFov,
+        activate = function()
+            Config.customFov = true
+            if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = Config.fov end
+        end,
+        deactivate = function()
+            Config.customFov = false
+            if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = Runtime.originalFov end
+        end,
+    })
+    registerModule("coordinate_display", {
+        name = "Coordinate display",
+        category = "Diagnostics",
+        description = "Muestra la posición local.",
+        enabled = Config.showCoordinates,
+        activate = function() Config.showCoordinates = true; coordinateLabel.Visible = true end,
+        deactivate = function() Config.showCoordinates = false; coordinateLabel.Visible = false end,
+    })
+    registerModule("fly", {
+        name = "Fly",
+        category = "Movement",
+        available = false,
+        reason = "Disponible únicamente para experiencias propias con implementación autorizada.",
+    })
+    registerModule("speed", {
+        name = "Speed",
+        category = "Movement",
+        available = false,
+        reason = "No modifica la velocidad de personajes en experiencias ajenas.",
+    })
+end
+
+local function registerBuiltInCommands()
+    registerCommand("Open Quick Notes", "Windows", "Abre el bloc de notas local.", openQuickNotes, {"notes", "notas", "memo"})
+    registerCommand("Open Session Info", "Windows", "Abre información de la sesión.", openSessionInfo, {"session", "info", "player"})
+    registerCommand("Open Color Studio", "Themes", "Abre el selector HSV.", openColorWheel, {"color", "hsv", "picker"})
+    registerCommand("Save Default Profile", "Profiles", "Guarda la configuración como Default.", function()
+        local ok, err = saveProfile("Default")
+        notify("Profiles", ok and "Default guardado." or err)
+    end, {"save", "profile", "config"})
+    registerCommand("Run Diagnostics", "System", "Ejecuta comprobaciones del entorno.", function()
+        notify("Diagnostics", "Abre la pestaña Diagnostics para ver el informe.")
+        selectTab("Diagnostics")
+    end, {"diagnostics", "check", "system"})
+    registerCommand("Reset Camera", "Visuals", "Restaura el campo de visión.", function()
+        if workspace.CurrentCamera then
+            workspace.CurrentCamera.FieldOfView = Runtime.originalFov
+        end
+        Config.customFov = false
+        notify("Visuals", "Cámara restaurada.")
+    end, {"camera", "fov", "reset"})
+    registerCommand("Recenter Window", "Interface", "Centra la ventana principal.", function()
+        Main.Position = UDim2.fromScale(0.5, 0.5)
+    end, {"center", "window", "position"})
+end
+
+local function attachPageNavigation(name, symbol, page)
+    local b = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 35),
+        Text = symbol .. "   " .. name,
+        TextColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, Sidebar)
+    padding(b, 10, 5, 0, 0)
+    corner(b, 8)
+    TabButtons[name] = b
+    track(b.MouseButton1Click:Connect(function()
+        Runtime.activeTab = name
+        for _, existingPage in pairs(Pages) do
+            existingPage.Visible = existingPage == page
+        end
+        for tabName, tab in pairs(TabButtons) do
+            tab.BackgroundColor3 = tabName == name and COLORS.panel3 or COLORS.panel
+            tab.TextColor3 = tabName == name and COLORS.text or COLORS.muted
+        end
+    end))
+end
+
+local function addSearchButton()
+    local searchButton = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 34),
+        Text = "⌕   Search",
+        TextColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, Sidebar)
+    padding(searchButton, 10, 5, 0, 0)
+    corner(searchButton, 8)
+    track(searchButton.MouseButton1Click:Connect(function()
+        selectTab("Search")
+    end))
+end
+
+local function createFloatingButton()
+    local floating = create("TextButton", {
+        Name = "NexusFloatingButton",
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -16, 1, -18),
+        Size = UDim2.fromOffset(48, 48),
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Text = "N",
+        TextColor3 = getAccent(),
+        TextSize = 18,
+        Font = Enum.Font.GothamBold,
+        Visible = false,
+        ZIndex = 50,
+    }, ScreenGui)
+    corner(floating, 14)
+    track(floating.MouseButton1Click:Connect(function()
+        Main.Visible = true
+        RestoreButton.Visible = false
+        Runtime.minimized = false
+    end))
+    local holding = false
+    local startPoint = nil
+    local startPos = nil
+    track(floating.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            holding = true
+            startPoint = input.Position
+            startPos = floating.Position
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if holding and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - startPoint
+            floating.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            holding = false
+        end
+    end))
+    NEXUS2.floatingButton = floating
+    return floating
+end
+
+local function applyCompactMode()
+    local targetHeight = Config.compact and 32 or 37
+    for _, tab in pairs(TabButtons) do
+        tab.Size = UDim2.new(1, 0, 0, targetHeight)
+    end
+end
+
+local function validateSettings()
+    Config.fov = clampNumber(Config.fov, 50, 100, 70)
+    Config.opacity = clampNumber(Config.opacity, 0, 0.6, 0)
+    Config.notifications = Config.notifications ~= false
+    Config.showFps = Config.showFps ~= false
+    Config.showCoordinates = Config.showCoordinates ~= false
+    Config.crosshair = Config.crosshair == true
+    Config.customFov = Config.customFov == true
+    Config.antiIdle = Config.antiIdle == true
+    Config.compact = Config.compact == true
+    if type(Config.accent) ~= "table" then
+        Config.accent = deepCopy(DEFAULTS.accent)
+    end
+    for index = 1, 3 do
+        Config.accent[index] = clampNumber(Config.accent[index], 0, 255, DEFAULTS.accent[index])
+    end
+    return true
+end
+
+local function createAdvancedPages()
+    local profiles = createProfilePage()
+    local search = createSearchPage()
+    local diagnostics = createDiagnosticsPage()
+    local logs = createLogPage()
+    local modules = createModulePage()
+    local themes = createThemePage()
+    local hotkeys = createHotkeyPage()
+    local presets = createPresetPage()
+    attachPageNavigation("Profiles", "▤", profiles)
+    attachPageNavigation("Search", "⌕", search)
+    attachPageNavigation("Diagnostics", "⌁", diagnostics)
+    attachPageNavigation("Logs", "≡", logs)
+    attachPageNavigation("Modules", "◈", modules)
+    attachPageNavigation("Theme Studio", "◉", themes)
+    attachPageNavigation("Hotkeys", "⌨", hotkeys)
+    attachPageNavigation("Presets", "◌", presets)
+    addSearchButton()
+end
+
+local function registerAdvancedLifecycle()
+    track(ScreenGui.Destroying:Connect(function()
+        NEXUS2.destroyed = true
+        for _, window in pairs(NEXUS2.windows) do
+            if window.root and window.root.Parent then
+                window.root:Destroy()
+            end
+        end
+        table.clear(NEXUS2.windows)
+    end))
+    track(LocalPlayer.CharacterAdded:Connect(function()
+        task.wait(0.5)
+        if Config.customFov and workspace.CurrentCamera then
+            workspace.CurrentCamera.FieldOfView = Config.fov
+        end
+        if Config.crosshair and Crosshair.Parent then
+            Crosshair.Visible = true
+        end
+    end))
+end
+
+local function initializeNexusTwo()
+    validateSettings()
+    registerBuiltInModules()
+    registerBuiltInCommands()
+    createAdvancedPages()
+    bindKeyboardShortcuts()
+    createFloatingButton()
+    registerAdvancedLifecycle()
+    applyCompactMode()
+    logEntry("INFO", "NEXUS 2.0", "Advanced modules initialized.")
+    notify("NEXUS", "Módulos avanzados cargados.", 3)
+end
+
+initializeNexusTwo()
+
+-- Keep the extension API in a single local registry for internal diagnostics.
+NEXUS2.api = {
+    DeepCopy = deepCopy,
+    TableCount = tableCount,
+    SortedKeys = sortedKeys,
+    TrimText = trimText,
+    NormalizeSearch = normalizeSearch,
+    SplitWords = splitWords,
+    UniqueArray = uniqueArray,
+    MergeTables = mergeTables,
+    IsFiniteNumber = isFiniteNumber,
+    RGBToHex = rgbToHex,
+    HexToColor = hexToColor,
+    ColorToArray = colorToArray,
+    ArrayToColor = arrayToColor,
+    SaveProfile = saveProfile,
+    LoadProfile = loadProfile,
+    DeleteProfile = deleteProfile,
+    ListProfiles = listProfiles,
+    ExportProfile = exportProfile,
+    ImportProfile = importProfile,
+    RegisterModule = registerModule,
+    SetModuleEnabled = setModuleEnabled,
+    GetModuleState = getModuleState,
+    ListModules = listModules,
+    RegisterCommand = registerCommand,
+    Log = logEntry,
+    Guarded = guarded,
+}
+
+logEntry("INFO", "Startup", "NEXUS Control Suite 2.0 ready.")
+
+
+notify("NEXUS", "Control Suite " .. VERSION .. " iniciado.", 3)
+print("[NEXUS] Control Suite " .. VERSION .. " loaded successfully.")
+
+-- Extended swatch catalog used by theme tooling.
+local NEXUS_SWATCH_CATALOG = {
+    ["Graphite_01"] = Color3.fromRGB(53, 43, 68),
+    ["Graphite_02"] = Color3.fromRGB(60, 48, 80),
+    ["Graphite_03"] = Color3.fromRGB(67, 52, 92),
+    ["Graphite_04"] = Color3.fromRGB(83, 70, 104),
+    ["Graphite_05"] = Color3.fromRGB(90, 74, 116),
+    ["Graphite_06"] = Color3.fromRGB(96, 77, 128),
+    ["Graphite_07"] = Color3.fromRGB(102, 79, 140),
+    ["Graphite_08"] = Color3.fromRGB(121, 102, 152),
+    ["Graphite_09"] = Color3.fromRGB(127, 105, 164),
+    ["Graphite_10"] = Color3.fromRGB(133, 106, 176),
+    ["Graphite_11"] = Color3.fromRGB(138, 107, 188),
+    ["Graphite_12"] = Color3.fromRGB(159, 134, 200),
+    ["Graphite_13"] = Color3.fromRGB(164, 135, 212),
+    ["Graphite_14"] = Color3.fromRGB(169, 135, 224),
+    ["Graphite_15"] = Color3.fromRGB(173, 134, 236),
+    ["Graphite_16"] = Color3.fromRGB(197, 166, 247),
+    ["Slate_01"] = Color3.fromRGB(52, 60, 68),
+    ["Slate_02"] = Color3.fromRGB(59, 69, 80),
+    ["Slate_03"] = Color3.fromRGB(64, 77, 92),
+    ["Slate_04"] = Color3.fromRGB(83, 93, 104),
+    ["Slate_05"] = Color3.fromRGB(89, 101, 116),
+    ["Slate_06"] = Color3.fromRGB(94, 110, 128),
+    ["Slate_07"] = Color3.fromRGB(98, 117, 140),
+    ["Slate_08"] = Color3.fromRGB(122, 136, 152),
+    ["Slate_09"] = Color3.fromRGB(126, 143, 164),
+    ["Slate_10"] = Color3.fromRGB(129, 151, 176),
+    ["Slate_11"] = Color3.fromRGB(131, 157, 188),
+    ["Slate_12"] = Color3.fromRGB(160, 179, 200),
+    ["Slate_13"] = Color3.fromRGB(163, 185, 212),
+    ["Slate_14"] = Color3.fromRGB(164, 192, 224),
+    ["Slate_15"] = Color3.fromRGB(165, 197, 236),
+    ["Slate_16"] = Color3.fromRGB(198, 221, 247),
+    ["Ocean_01"] = Color3.fromRGB(37, 55, 68),
+    ["Ocean_02"] = Color3.fromRGB(40, 63, 80),
+    ["Ocean_03"] = Color3.fromRGB(43, 71, 92),
+    ["Ocean_04"] = Color3.fromRGB(60, 85, 104),
+    ["Ocean_05"] = Color3.fromRGB(62, 93, 116),
+    ["Ocean_06"] = Color3.fromRGB(64, 101, 128),
+    ["Ocean_07"] = Color3.fromRGB(65, 109, 140),
+    ["Ocean_08"] = Color3.fromRGB(87, 125, 152),
+    ["Ocean_09"] = Color3.fromRGB(88, 132, 164),
+    ["Ocean_10"] = Color3.fromRGB(88, 139, 176),
+    ["Ocean_11"] = Color3.fromRGB(88, 146, 188),
+    ["Ocean_12"] = Color3.fromRGB(114, 164, 200),
+    ["Ocean_13"] = Color3.fromRGB(114, 171, 212),
+    ["Ocean_14"] = Color3.fromRGB(113, 177, 224),
+    ["Ocean_15"] = Color3.fromRGB(110, 183, 236),
+    ["Ocean_16"] = Color3.fromRGB(142, 203, 247),
+    ["Forest_01"] = Color3.fromRGB(45, 68, 53),
+    ["Forest_02"] = Color3.fromRGB(50, 80, 60),
+    ["Forest_03"] = Color3.fromRGB(54, 92, 67),
+    ["Forest_04"] = Color3.fromRGB(72, 104, 83),
+    ["Forest_05"] = Color3.fromRGB(76, 116, 90),
+    ["Forest_06"] = Color3.fromRGB(80, 128, 96),
+    ["Forest_07"] = Color3.fromRGB(82, 140, 102),
+    ["Forest_08"] = Color3.fromRGB(105, 152, 121),
+    ["Forest_09"] = Color3.fromRGB(108, 164, 127),
+    ["Forest_10"] = Color3.fromRGB(110, 176, 132),
+    ["Forest_11"] = Color3.fromRGB(110, 188, 137),
+    ["Forest_12"] = Color3.fromRGB(138, 200, 159),
+    ["Forest_13"] = Color3.fromRGB(139, 212, 164),
+    ["Forest_14"] = Color3.fromRGB(139, 224, 168),
+    ["Forest_15"] = Color3.fromRGB(139, 236, 172),
+    ["Forest_16"] = Color3.fromRGB(171, 247, 197),
+    ["Plum_01"] = Color3.fromRGB(63, 47, 68),
+    ["Plum_02"] = Color3.fromRGB(73, 53, 80),
+    ["Plum_03"] = Color3.fromRGB(83, 58, 92),
+    ["Plum_04"] = Color3.fromRGB(97, 76, 104),
+    ["Plum_05"] = Color3.fromRGB(107, 81, 116),
+    ["Plum_06"] = Color3.fromRGB(117, 85, 128),
+    ["Plum_07"] = Color3.fromRGB(126, 88, 140),
+    ["Plum_08"] = Color3.fromRGB(141, 111, 152),
+    ["Plum_09"] = Color3.fromRGB(151, 114, 164),
+    ["Plum_10"] = Color3.fromRGB(161, 117, 176),
+    ["Plum_11"] = Color3.fromRGB(170, 118, 188),
+    ["Plum_12"] = Color3.fromRGB(186, 146, 200),
+    ["Plum_13"] = Color3.fromRGB(195, 148, 212),
+    ["Plum_14"] = Color3.fromRGB(204, 148, 224),
+    ["Plum_15"] = Color3.fromRGB(213, 148, 236),
+    ["Plum_16"] = Color3.fromRGB(230, 181, 247),
+    ["Rose_01"] = Color3.fromRGB(68, 47, 55),
+    ["Rose_02"] = Color3.fromRGB(80, 53, 63),
+    ["Rose_03"] = Color3.fromRGB(92, 58, 70),
+    ["Rose_04"] = Color3.fromRGB(104, 76, 86),
+    ["Rose_05"] = Color3.fromRGB(116, 81, 94),
+    ["Rose_06"] = Color3.fromRGB(128, 85, 100),
+    ["Rose_07"] = Color3.fromRGB(140, 88, 107),
+    ["Rose_08"] = Color3.fromRGB(152, 111, 126),
+    ["Rose_09"] = Color3.fromRGB(164, 114, 132),
+    ["Rose_10"] = Color3.fromRGB(176, 117, 138),
+    ["Rose_11"] = Color3.fromRGB(188, 118, 143),
+    ["Rose_12"] = Color3.fromRGB(200, 146, 166),
+    ["Rose_13"] = Color3.fromRGB(212, 148, 171),
+    ["Rose_14"] = Color3.fromRGB(224, 148, 176),
+    ["Rose_15"] = Color3.fromRGB(236, 148, 180),
+    ["Rose_16"] = Color3.fromRGB(247, 181, 205),
+    ["Clay_01"] = Color3.fromRGB(68, 49, 43),
+    ["Clay_02"] = Color3.fromRGB(80, 56, 48),
+    ["Clay_03"] = Color3.fromRGB(92, 62, 52),
+    ["Clay_04"] = Color3.fromRGB(104, 78, 70),
+    ["Clay_05"] = Color3.fromRGB(116, 84, 74),
+    ["Clay_06"] = Color3.fromRGB(128, 89, 77),
+    ["Clay_07"] = Color3.fromRGB(140, 94, 79),
+    ["Clay_08"] = Color3.fromRGB(152, 114, 102),
+    ["Clay_09"] = Color3.fromRGB(164, 119, 105),
+    ["Clay_10"] = Color3.fromRGB(176, 123, 106),
+    ["Clay_11"] = Color3.fromRGB(188, 126, 107),
+    ["Clay_12"] = Color3.fromRGB(200, 150, 134),
+    ["Clay_13"] = Color3.fromRGB(212, 154, 135),
+    ["Clay_14"] = Color3.fromRGB(224, 156, 135),
+    ["Clay_15"] = Color3.fromRGB(236, 158, 134),
+    ["Clay_16"] = Color3.fromRGB(247, 186, 166),
+    ["Sand_01"] = Color3.fromRGB(68, 62, 49),
+    ["Sand_02"] = Color3.fromRGB(80, 71, 55),
+    ["Sand_03"] = Color3.fromRGB(92, 81, 60),
+    ["Sand_04"] = Color3.fromRGB(104, 95, 78),
+    ["Sand_05"] = Color3.fromRGB(116, 105, 83),
+    ["Sand_06"] = Color3.fromRGB(128, 114, 87),
+    ["Sand_07"] = Color3.fromRGB(140, 123, 91),
+    ["Sand_08"] = Color3.fromRGB(152, 139, 114),
+    ["Sand_09"] = Color3.fromRGB(164, 148, 118),
+    ["Sand_10"] = Color3.fromRGB(176, 157, 120),
+    ["Sand_11"] = Color3.fromRGB(188, 165, 122),
+    ["Sand_12"] = Color3.fromRGB(200, 183, 150),
+    ["Sand_13"] = Color3.fromRGB(212, 192, 152),
+    ["Sand_14"] = Color3.fromRGB(224, 200, 153),
+    ["Sand_15"] = Color3.fromRGB(236, 208, 153),
+    ["Sand_16"] = Color3.fromRGB(247, 227, 186),
+    ["Teal_01"] = Color3.fromRGB(43, 68, 65),
+    ["Teal_02"] = Color3.fromRGB(48, 80, 76),
+    ["Teal_03"] = Color3.fromRGB(52, 92, 87),
+    ["Teal_04"] = Color3.fromRGB(70, 104, 100),
+    ["Teal_05"] = Color3.fromRGB(74, 116, 111),
+    ["Teal_06"] = Color3.fromRGB(77, 128, 122),
+    ["Teal_07"] = Color3.fromRGB(79, 140, 133),
+    ["Teal_08"] = Color3.fromRGB(102, 152, 146),
+    ["Teal_09"] = Color3.fromRGB(105, 164, 157),
+    ["Teal_10"] = Color3.fromRGB(106, 176, 168),
+    ["Teal_11"] = Color3.fromRGB(107, 188, 178),
+    ["Teal_12"] = Color3.fromRGB(134, 200, 192),
+    ["Teal_13"] = Color3.fromRGB(135, 212, 203),
+    ["Teal_14"] = Color3.fromRGB(135, 224, 213),
+    ["Teal_15"] = Color3.fromRGB(134, 236, 224),
+    ["Teal_16"] = Color3.fromRGB(166, 247, 238),
+    ["Steel_01"] = Color3.fromRGB(61, 64, 68),
+    ["Steel_02"] = Color3.fromRGB(69, 73, 80),
+    ["Steel_03"] = Color3.fromRGB(76, 83, 92),
+    ["Steel_04"] = Color3.fromRGB(96, 99, 104),
+    ["Steel_05"] = Color3.fromRGB(104, 109, 116),
+    ["Steel_06"] = Color3.fromRGB(110, 117, 128),
+    ["Steel_07"] = Color3.fromRGB(116, 126, 140),
+    ["Steel_08"] = Color3.fromRGB(140, 145, 152),
+    ["Steel_09"] = Color3.fromRGB(147, 154, 164),
+    ["Steel_10"] = Color3.fromRGB(152, 161, 176),
+    ["Steel_11"] = Color3.fromRGB(156, 168, 188),
+    ["Steel_12"] = Color3.fromRGB(184, 190, 200),
+    ["Steel_13"] = Color3.fromRGB(190, 199, 212),
+    ["Steel_14"] = Color3.fromRGB(193, 205, 224),
+    ["Steel_15"] = Color3.fromRGB(195, 211, 236),
+    ["Steel_16"] = Color3.fromRGB(228, 235, 247),
+    ["Moss_01"] = Color3.fromRGB(61, 68, 46),
+    ["Moss_02"] = Color3.fromRGB(71, 80, 51),
+    ["Moss_03"] = Color3.fromRGB(80, 92, 56),
+    ["Moss_04"] = Color3.fromRGB(94, 104, 74),
+    ["Moss_05"] = Color3.fromRGB(104, 116, 79),
+    ["Moss_06"] = Color3.fromRGB(113, 128, 82),
+    ["Moss_07"] = Color3.fromRGB(122, 140, 85),
+    ["Moss_08"] = Color3.fromRGB(138, 152, 108),
+    ["Moss_09"] = Color3.fromRGB(147, 164, 111),
+    ["Moss_10"] = Color3.fromRGB(156, 176, 113),
+    ["Moss_11"] = Color3.fromRGB(164, 188, 114),
+    ["Moss_12"] = Color3.fromRGB(182, 200, 142),
+    ["Moss_13"] = Color3.fromRGB(190, 212, 144),
+    ["Moss_14"] = Color3.fromRGB(198, 224, 144),
+    ["Moss_15"] = Color3.fromRGB(206, 236, 143),
+    ["Moss_16"] = Color3.fromRGB(225, 247, 176),
+    ["Berry_01"] = Color3.fromRGB(68, 41, 55),
+    ["Berry_02"] = Color3.fromRGB(80, 45, 64),
+    ["Berry_03"] = Color3.fromRGB(92, 49, 72),
+    ["Berry_04"] = Color3.fromRGB(104, 66, 86),
+    ["Berry_05"] = Color3.fromRGB(116, 69, 95),
+    ["Berry_06"] = Color3.fromRGB(128, 72, 102),
+    ["Berry_07"] = Color3.fromRGB(140, 74, 110),
+    ["Berry_08"] = Color3.fromRGB(152, 96, 126),
+    ["Berry_09"] = Color3.fromRGB(164, 98, 134),
+    ["Berry_10"] = Color3.fromRGB(176, 99, 141),
+    ["Berry_11"] = Color3.fromRGB(188, 99, 147),
+    ["Berry_12"] = Color3.fromRGB(200, 126, 166),
+    ["Berry_13"] = Color3.fromRGB(212, 127, 173),
+    ["Berry_14"] = Color3.fromRGB(224, 126, 179),
+    ["Berry_15"] = Color3.fromRGB(236, 124, 185),
+    ["Berry_16"] = Color3.fromRGB(247, 156, 206),
+}
+NEXUS2.swatches = NEXUS_SWATCH_CATALOG
+
+
+-- Searchable help catalog. Entries are metadata consumed by the command finder.
+local NEXUS_HELP_CATALOG = {
+    ["profile_create"] = {title = "Create a profile", category = "Profiles", description = "Creates a new local settings profile."},
+    ["profile_restore"] = {title = "Restore a profile", category = "Profiles", description = "Loads a previously saved settings profile."},
+    ["profile_remove"] = {title = "Remove a profile", category = "Profiles", description = "Deletes a selected profile file."},
+    ["profile_export"] = {title = "Export profile JSON", category = "Profiles", description = "Copies a portable JSON snapshot."},
+    ["profile_import"] = {title = "Import profile JSON", category = "Profiles", description = "Validates and imports a JSON snapshot."},
+    ["theme_hex"] = {title = "Apply HEX color", category = "Themes", description = "Applies a six-digit or three-digit HEX color."},
+    ["theme_rgb"] = {title = "Apply RGB color", category = "Themes", description = "Applies a red, green and blue color triplet."},
+    ["theme_presets"] = {title = "Browse theme presets", category = "Themes", description = "Shows subdued accent color presets."},
+    ["diagnostics_run"] = {title = "Run environment diagnostics", category = "System", description = "Checks available client-side APIs."},
+    ["logs_review"] = {title = "Review event log", category = "System", description = "Displays recent NEXUS runtime events."},
+    ["logs_export"] = {title = "Export event log", category = "System", description = "Copies event records as plain text."},
+    ["window_notes"] = {title = "Open quick notes", category = "Windows", description = "Opens a separate local notes window."},
+    ["window_session"] = {title = "Open session details", category = "Windows", description = "Shows local player and place information."},
+    ["window_color"] = {title = "Open color studio", category = "Themes", description = "Opens the HSV color selection window."},
+    ["module_list"] = {title = "Inspect modules", category = "Modules", description = "Lists registered local utility modules."},
+    ["module_toggle"] = {title = "Toggle a module", category = "Modules", description = "Changes a module state when available."},
+    ["ui_recenter"] = {title = "Recenter main window", category = "Interface", description = "Moves the main interface to screen center."},
+    ["ui_minimize"] = {title = "Minimize interface", category = "Interface", description = "Hides the main window and keeps restore control."},
+    ["ui_restore"] = {title = "Restore interface", category = "Interface", description = "Restores the main window from minimized state."},
+    ["camera_reset"] = {title = "Reset camera FOV", category = "Visuals", description = "Restores the original camera field of view."},
+    ["crosshair_toggle"] = {title = "Toggle crosshair", category = "Visuals", description = "Shows or hides the local center marker."},
+    ["fps_toggle"] = {title = "Toggle FPS display", category = "Diagnostics", description = "Shows or hides the FPS counter."},
+    ["coordinates_toggle"] = {title = "Toggle coordinates", category = "Diagnostics", description = "Shows or hides local position information."},
+    ["anti_idle_toggle"] = {title = "Toggle anti-idle", category = "Session", description = "Controls the local idle event helper."},
+    ["settings_save"] = {title = "Save current settings", category = "Settings", description = "Writes current settings to local storage."},
+    ["settings_load"] = {title = "Load current settings", category = "Settings", description = "Loads the primary settings file."},
+    ["settings_reset"] = {title = "Reset current settings", category = "Settings", description = "Restores the default values."},
+}
+NEXUS2.helpCatalog = NEXUS_HELP_CATALOG
+
+
+local function createSwatchGalleryPage()
+    local page = createPage("Swatch Gallery")
+    section(page, "Swatch gallery", "Colección de tonos suaves para el acento.")
+    local search = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "Filtrar paleta...",
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 36),
+    }, page)
+    corner(search, 8)
+    padding(search, 10, 10, 0, 0)
+    local gridHolder = create("ScrollingFrame", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 250),
+        CanvasSize = UDim2.new(),
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = getAccent(),
+    }, page)
+    corner(gridHolder, 9)
+    padding(gridHolder, 8, 8, 8, 8)
+    local grid = create("UIGridLayout", {
+        CellSize = UDim2.fromOffset(48, 48),
+        CellPadding = UDim2.fromOffset(7, 7),
+        SortOrder = Enum.SortOrder.Name,
+    }, gridHolder)
+    local function rebuild(query)
+        for _, child in ipairs(gridHolder:GetChildren()) do
+            if child:IsA("TextButton") then
+                child:Destroy()
+            end
+        end
+        local filter = normalizeSearch(query)
+        for name, color in pairs(NEXUS_SWATCH_CATALOG) do
+            if filter == "" or containsText(name, filter) then
+                local swatch = create("TextButton", {
+                    Name = name,
+                    AutoButtonColor = false,
+                    BackgroundColor3 = color,
+                    BorderSizePixel = 0,
+                    Text = "",
+                }, gridHolder)
+                corner(swatch, 8)
+                track(swatch.MouseButton1Click:Connect(function()
+                    applyPresetColor(name, color)
+                    notify("Swatch Gallery", name .. " aplicado.")
+                end))
+            end
+        end
+        task.defer(function()
+            gridHolder.CanvasSize = UDim2.fromOffset(0, grid.AbsoluteContentSize.Y + 16)
+        end)
+    end
+    track(search:GetPropertyChangedSignal("Text"):Connect(function()
+        rebuild(search.Text)
+    end))
+    rebuild("")
+    return page
+end
+
+task.defer(function()
+    if Runtime.alive and ScreenGui.Parent then
+        local swatchPage = createSwatchGalleryPage()
+        attachPageNavigation("Swatches", "▦", swatchPage)
+    end
+end)
+
+
+-- ============================================================================
+-- NEXUS CONTROL SUITE 3.0
+-- Workspace, performance monitor, notification center, recovery vault,
+-- command center, session history, per-experience profiles and localization.
+-- ============================================================================
+
+local NEXUS3 = {
+    version = "3.0.0",
+    deviceScale = Scale.Scale,
+    notifications = {},
+    samples = {},
+    sessions = {},
+    workspaceWindows = {},
+    workspaceFactories = {},
+    localizedObjects = {},
+    favoriteSet = {},
+    safeMode = Config.safeMode == true,
+    startedAt = os.time(),
+    startedClock = os.clock(),
+    lastPersist = 0,
+    lastSample = 0,
+    sampleInterval = 1,
+    maxSamples = 90,
+    maxNotifications = 120,
+    selectedConsoleLevel = "ALL",
+    activeCommandFilter = "ALL",
+    currentLanguage = Config.language or "es",
+    commandRefreshToken = 0,
+    openCount = 0,
+    zCounter = 70,
+    workspaceEditing = false,
+    performanceVisible = true,
+    sessionPersistInterval = 25,
+}
+
+NEXUS2.version = NEXUS3.version
+
+local function n3Text(value, fallback)
+    if value == nil then
+        return fallback or ""
+    end
+    local ok, output = pcall(tostring, value)
+    return ok and output or (fallback or "")
+end
+
+local function n3Clamp(value, low, high, fallback)
+    local number = tonumber(value)
+    if not number or number ~= number or number == math.huge or number == -math.huge then
+        return fallback or low
+    end
+    return math.clamp(number, low, high)
+end
+
+local function n3Copy(value, seen)
+    if type(value) ~= "table" then
+        return value
+    end
+    seen = seen or {}
+    if seen[value] then
+        return seen[value]
+    end
+    local copy = {}
+    seen[value] = copy
+    for key, child in pairs(value) do
+        copy[n3Copy(key, seen)] = n3Copy(child, seen)
+    end
+    return copy
+end
+
+local function n3ArrayContains(values, expected)
+    for _, value in ipairs(values or {}) do
+        if value == expected then
+            return true
+        end
+    end
+    return false
+end
+
+local function n3ArrayRemove(values, expected)
+    for index = #values, 1, -1 do
+        if values[index] == expected then
+            table.remove(values, index)
+            return true
+        end
+    end
+    return false
+end
+
+local function n3Round(value, places)
+    local scale = 10 ^ (places or 0)
+    return math.floor((value * scale) + 0.5) / scale
+end
+
+local function n3FormatDuration(seconds)
+    local total = math.max(0, math.floor(seconds or 0))
+    local hours = math.floor(total / 3600)
+    local minutes = math.floor((total % 3600) / 60)
+    local remaining = total % 60
+    if hours > 0 then
+        return string.format("%02d:%02d:%02d", hours, minutes, remaining)
+    end
+    return string.format("%02d:%02d", minutes, remaining)
+end
+
+local function n3FormatBytes(bytes)
+    local amount = math.max(0, tonumber(bytes) or 0)
+    if amount < 1024 then
+        return string.format("%.0f B", amount)
+    end
+    if amount < 1024 * 1024 then
+        return string.format("%.1f KB", amount / 1024)
+    end
+    return string.format("%.2f MB", amount / (1024 * 1024))
+end
+
+local function n3GetPing()
+    local pingValueLocal
+    local ok = pcall(function()
+        pingValueLocal = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    if not ok or not isFiniteNumber(pingValueLocal) then
+        return nil
+    end
+    return math.max(0, pingValueLocal)
+end
+
+local function n3GetMemory()
+    local memory
+    local ok = pcall(function()
+        memory = Stats:GetTotalMemoryUsageMb()
+    end)
+    if not ok or not isFiniteNumber(memory) then
+        return nil
+    end
+    return memory
+end
+
+local function n3GetPlayerState()
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local position = root and root.Position or nil
+    return {
+        character = character,
+        humanoid = humanoid,
+        root = root,
+        health = humanoid and humanoid.Health or nil,
+        maxHealth = humanoid and humanoid.MaxHealth or nil,
+        position = position,
+        moveSpeed = humanoid and humanoid.WalkSpeed or nil,
+        jumpPower = humanoid and humanoid.JumpPower or nil,
+    }
+end
+
+local function n3PushLog(level, title, message)
+    logEntry(level, title, message)
+end
+
+local function n3SafeCall(labelText, callback, ...)
+    local parameters = table.pack(...)
+    local result = table.pack(pcall(function()
+        return callback(table.unpack(parameters, 1, parameters.n))
+    end))
+    if not result[1] then
+        n3PushLog("ERROR", labelText, result[2])
+        return false, result[2]
+    end
+    return true, table.unpack(result, 2, result.n)
+end
+
+local function n3EnsureDirectory(path)
+    if type(makefolder) ~= "function" then
+        return false, "La API makefolder no está disponible."
+    end
+    if type(isfolder) == "function" then
+        local ok, exists = pcall(isfolder, path)
+        if ok and exists then
+            return true
+        end
+    end
+    local created, err = pcall(makefolder, path)
+    return created, err
+end
+
+local function n3SafeWrite(path, content)
+    if type(writefile) ~= "function" then
+        return false, "La API writefile no está disponible."
+    end
+    local ok, err = pcall(writefile, path, content)
+    return ok, err
+end
+
+local function n3SafeRead(path)
+    if type(readfile) ~= "function" or type(isfile) ~= "function" then
+        return nil, "Las APIs de lectura no están disponibles."
+    end
+    local ok, data = pcall(function()
+        if not isfile(path) then
+            return nil
+        end
+        return readfile(path)
+    end)
+    if not ok then
+        return nil, data
+    end
+    return data
+end
+
+local function n3SafeDecode(encoded)
+    if type(encoded) ~= "string" then
+        return nil, "El contenido debe ser texto JSON."
+    end
+    local ok, decoded = pcall(function()
+        return HttpService:JSONDecode(encoded)
+    end)
+    if not ok or type(decoded) ~= "table" then
+        return nil, "El JSON está dañado o no contiene un objeto."
+    end
+    return decoded
+end
+
+local function n3Encode(value)
+    local ok, encoded = pcall(function()
+        return HttpService:JSONEncode(value)
+    end)
+    if not ok then
+        return nil, encoded
+    end
+    return encoded
+end
+
+local function n3WriteJson(path, value)
+    local encoded, encodeError = n3Encode(value)
+    if not encoded then
+        return false, encodeError
+    end
+    return n3SafeWrite(path, encoded)
+end
+
+local function n3ReadJson(path)
+    local encoded, readError = n3SafeRead(path)
+    if not encoded then
+        return nil, readError
+    end
+    return n3SafeDecode(encoded)
+end
+
+local function n3Timestamp()
+    return os.date("%Y-%m-%d %H:%M:%S")
+end
+
+local function n3PlaceKey()
+    return tostring(game.PlaceId)
+end
+
+local function n3PlaceFolder()
+    return "NEXUS/Places"
+end
+
+local function n3BackupFolder()
+    return "NEXUS/Backups"
+end
+
+local function n3SessionPath()
+    return "NEXUS/sessions.json"
+end
+
+local function n3PlaceConfigPath()
+    return n3PlaceFolder() .. "/" .. n3PlaceKey() .. ".json"
+end
+
+local function n3BackupPath()
+    local token = string.sub(HttpService:GenerateGUID(false), 1, 8)
+    return n3BackupFolder() .. "/settings_" .. tostring(os.time()) .. "_" .. token .. ".json"
+end
+
+local function n3ReadSessionHistory()
+    local stored = n3ReadJson(n3SessionPath())
+    if type(stored) == "table" and type(stored.entries) == "table" then
+        NEXUS3.sessions = stored.entries
+    else
+        NEXUS3.sessions = {}
+    end
+    for _, session in ipairs(NEXUS3.sessions) do
+        if session.status == "active" then
+            session.status = "interrupted"
+            session.endedAt = n3Timestamp()
+            if tonumber(session.startedEpoch) then
+                session.durationSeconds = math.max(tonumber(session.durationSeconds) or 0, os.time() - tonumber(session.startedEpoch))
+            end
+        end
+    end
+end
+
+local function n3PersistSessionHistory()
+    if not n3EnsureDirectory("NEXUS") then
+        return false
+    end
+    while #NEXUS3.sessions > 80 do
+        table.remove(NEXUS3.sessions, 1)
+    end
+    return n3WriteJson(n3SessionPath(), {
+        schema = 1,
+        entries = NEXUS3.sessions,
+        updatedAt = n3Timestamp(),
+    })
+end
+
+local function n3BeginSession()
+    n3ReadSessionHistory()
+    local session = {
+        id = HttpService:GenerateGUID(false),
+        placeId = game.PlaceId,
+        placeName = game.Name,
+        jobId = game.JobId,
+        startedAt = n3Timestamp(),
+        startedEpoch = os.time(),
+        endedAt = nil,
+        durationSeconds = 0,
+        status = "active",
+        fpsAtStart = Runtime.fps or 0,
+        mobile = UserInputService.TouchEnabled,
+    }
+    table.insert(NEXUS3.sessions, session)
+    NEXUS3.activeSession = session
+    n3PersistSessionHistory()
+    return session
+end
+
+local function n3UpdateActiveSession(status)
+    local session = NEXUS3.activeSession
+    if not session then
+        return false
+    end
+    session.durationSeconds = math.max(0, os.time() - session.startedEpoch)
+    session.lastUpdatedAt = n3Timestamp()
+    if status then
+        session.status = status
+        session.endedAt = n3Timestamp()
+    end
+    return n3PersistSessionHistory()
+end
+
+local function n3CloseSession()
+    if NEXUS3.activeSession then
+        n3UpdateActiveSession("closed")
+        NEXUS3.activeSession = nil
+    end
+end
+
+local function n3StartSessionPersistence()
+    task.spawn(function()
+        while Runtime.alive and NEXUS3.activeSession do
+            task.wait(NEXUS3.sessionPersistInterval)
+            if Runtime.alive and NEXUS3.activeSession then
+                n3UpdateActiveSession(nil)
+            end
+        end
+    end)
+end
+
+local function n3SavePlaceProfile()
+    local directoryOk, directoryError = n3EnsureDirectory("NEXUS")
+    if not directoryOk then
+        return false, directoryError
+    end
+    local placeOk, placeError = n3EnsureDirectory(n3PlaceFolder())
+    if not placeOk then
+        return false, placeError
+    end
+    local snapshot = snapshotConfig()
+    snapshot.placeId = game.PlaceId
+    snapshot.placeName = game.Name
+    snapshot.savedAt = n3Timestamp()
+    return n3WriteJson(n3PlaceConfigPath(), snapshot)
+end
+
+local function n3LoadPlaceProfile()
+    local snapshot, err = n3ReadJson(n3PlaceConfigPath())
+    if not snapshot then
+        return false, err or "No existe configuración para esta experiencia."
+    end
+    if snapshot.placeId and tonumber(snapshot.placeId) ~= game.PlaceId then
+        return false, "El archivo pertenece a otra experiencia."
+    end
+    local ok, reason = applyConfigSnapshot(snapshot)
+    if not ok then
+        return false, reason
+    end
+    return true, snapshot.placeName or game.Name
+end
+
+local function n3BackupCurrentConfig()
+    if not n3EnsureDirectory("NEXUS") then
+        return false, "No se pudo preparar la carpeta NEXUS."
+    end
+    if not n3EnsureDirectory(n3BackupFolder()) then
+        return false, "No se pudo preparar la carpeta de respaldos."
+    end
+    local snapshot = snapshotConfig()
+    snapshot.backupCreatedAt = n3Timestamp()
+    snapshot.placeId = game.PlaceId
+    local path = n3BackupPath()
+    local ok, err = n3WriteJson(path, snapshot)
+    return ok, ok and path or err
+end
+
+local function n3ListBackups()
+    local files = {}
+    if type(listfiles) ~= "function" then
+        return files
+    end
+    local ok, results = pcall(listfiles, n3BackupFolder())
+    if not ok or type(results) ~= "table" then
+        return files
+    end
+    for _, filePath in ipairs(results) do
+        if n3Text(filePath):match("%.json$") then
+            table.insert(files, filePath)
+        end
+    end
+    table.sort(files, function(a, b)
+        return a > b
+    end)
+    return files
+end
+
+local function n3RestoreBackup(filePath)
+    if type(filePath) ~= "string" or not filePath:match("^NEXUS/Backups/[%w_%-]+%.json$") then
+        return false, "Ruta de respaldo no válida."
+    end
+    local backup, err = n3ReadJson(filePath)
+    if not backup then
+        return false, err
+    end
+    if type(backup.settings) ~= "table" and (backup.accent ~= nil or backup.fov ~= nil or backup.notifications ~= nil) then
+        backup = {settings = backup}
+    end
+    local valid, validationError = pcall(function()
+        assert(type(backup.settings) == "table", "Falta el objeto settings.")
+        assert(type(backup.schema or 1) == "number", "Versión de esquema incorrecta.")
+    end)
+    if not valid then
+        return false, validationError
+    end
+    local applied, applyError = applyConfigSnapshot(backup)
+    if not applied then
+        return false, applyError
+    end
+    return true
+end
+
+local function n3GetCurrentSettingsSnapshot()
+    return {
+        product = APP_NAME,
+        version = NEXUS3.version,
+        schema = 3,
+        createdAt = n3Timestamp(),
+        place = {
+            id = game.PlaceId,
+            name = game.Name,
+        },
+        settings = n3Copy(Config),
+        layout = n3Copy(Config.workspaceLayouts or {}),
+    }
+end
+
+local function n3ExportCurrentSettings()
+    return n3Encode(n3GetCurrentSettingsSnapshot())
+end
+
+local function n3ImportSettings(encoded, applyImmediately)
+    local data, err = n3SafeDecode(encoded)
+    if not data then
+        return false, err
+    end
+    if data.product ~= APP_NAME or type(data.settings) ~= "table" then
+        return false, "El archivo no es un paquete de configuración NEXUS válido."
+    end
+    local snapshot = {settings = data.settings}
+    if applyImmediately then
+        return applyConfigSnapshot(snapshot)
+    end
+    local safeName = "NEXUS/Imported_" .. tostring(os.time()) .. ".json"
+    if not n3EnsureDirectory("NEXUS") then
+        return false, "No se pudo crear la carpeta NEXUS."
+    end
+    return n3WriteJson(safeName, data)
+end
+
+local function n3SetSafeMode(enabled)
+    NEXUS3.safeMode = enabled == true
+    Config.safeMode = NEXUS3.safeMode
+    local path = "NEXUS/safe_mode.json"
+    if n3EnsureDirectory("NEXUS") then
+        n3WriteJson(path, {
+            enabled = NEXUS3.safeMode,
+            updatedAt = n3Timestamp(),
+        })
+    end
+    if NEXUS3.safeMode then
+        for _, module in ipairs(listModules()) do
+            if module.category == "Visuals" and module.available and module.enabled then
+                setModuleEnabled(module.id, false)
+            end
+        end
+        notify("Safe Mode", "Los módulos visuales opcionales se han pausado.", 3)
+    else
+        notify("Safe Mode", "Modo seguro desactivado. Activa manualmente los módulos que necesites.", 3)
+    end
+    n3PushLog("INFO", "Safe Mode", tostring(NEXUS3.safeMode))
+    return true
+end
+
+local function n3LoadSafeModeFlag()
+    local saved = n3ReadJson("NEXUS/safe_mode.json")
+    if type(saved) == "table" and saved.enabled == true then
+        NEXUS3.safeMode = true
+        Config.safeMode = true
+    end
+end
+
+local function n3SetLanguage(language)
+    if language ~= "es" and language ~= "en" then
+        return false, "Idioma no compatible."
+    end
+    NEXUS3.currentLanguage = language
+    Config.language = language
+    for _, entry in ipairs(NEXUS3.localizedObjects) do
+        if entry.object and entry.object.Parent then
+            entry.object.Text = entry.translate(language)
+        end
+    end
+    return true
+end
+
+local NEXUS3_TEXT = {
+    es = {
+        dashboard = "Panel de control",
+        console = "Consola de desarrollo",
+        commandCenter = "Centro de comandos",
+        notifications = "Notificaciones",
+        performance = "Rendimiento",
+        workspace = "Espacio de trabajo",
+        sessions = "Sesiones",
+        recovery = "Recuperación",
+        appearance = "Apariencia",
+        language = "Idioma",
+        search = "Buscar herramientas...",
+        favorites = "Favoritos",
+        allCommands = "Todos los comandos",
+        save = "Guardar",
+        load = "Cargar",
+        export = "Exportar",
+        import = "Importar",
+        clear = "Limpiar",
+        refresh = "Actualizar",
+        close = "Cerrar",
+        open = "Abrir",
+        safeMode = "Modo seguro",
+        fps = "FPS",
+        ping = "Ping",
+        memory = "Memoria",
+        uptime = "Tiempo activo",
+        health = "Salud",
+        position = "Posición",
+        noResults = "No se encontraron resultados.",
+        noNotifications = "No hay notificaciones todavía.",
+        noSessions = "No hay sesiones guardadas.",
+        noFavorites = "Todavía no hay favoritos.",
+        layoutSaved = "Distribución guardada.",
+        layoutRestored = "Distribución restaurada.",
+        profileByPlace = "Perfil de esta experiencia",
+        backupCreated = "Respaldo creado correctamente.",
+        backupRestored = "Respaldo restaurado correctamente.",
+        safeEnabled = "Modo seguro activado.",
+        safeDisabled = "Modo seguro desactivado.",
+        performanceUnavailable = "Dato no disponible en este entorno.",
+        themeApplied = "Tema aplicado.",
+        languageChanged = "Idioma actualizado.",
+        commandRun = "Comando ejecutado.",
+        commandFailed = "No se pudo ejecutar el comando.",
+        profileMissing = "No existe un perfil para esta experiencia.",
+        sessionCurrent = "Sesión actual",
+        sessionHistory = "Historial de sesiones",
+        workspaceWindows = "Ventanas disponibles",
+        workspaceDescription = "Abre, mueve, cambia el tamaño y guarda tus paneles.",
+    },
+    en = {
+        dashboard = "Dashboard",
+        console = "Developer Console",
+        commandCenter = "Command Center",
+        notifications = "Notifications",
+        performance = "Performance",
+        workspace = "Workspace",
+        sessions = "Sessions",
+        recovery = "Recovery",
+        appearance = "Appearance",
+        language = "Language",
+        search = "Search tools...",
+        favorites = "Favorites",
+        allCommands = "All commands",
+        save = "Save",
+        load = "Load",
+        export = "Export",
+        import = "Import",
+        clear = "Clear",
+        refresh = "Refresh",
+        close = "Close",
+        open = "Open",
+        safeMode = "Safe mode",
+        fps = "FPS",
+        ping = "Ping",
+        memory = "Memory",
+        uptime = "Uptime",
+        health = "Health",
+        position = "Position",
+        noResults = "No matching results.",
+        noNotifications = "No notifications yet.",
+        noSessions = "No saved sessions.",
+        noFavorites = "No favorites yet.",
+        layoutSaved = "Workspace layout saved.",
+        layoutRestored = "Workspace layout restored.",
+        profileByPlace = "Profile for this experience",
+        backupCreated = "Backup created successfully.",
+        backupRestored = "Backup restored successfully.",
+        safeEnabled = "Safe mode enabled.",
+        safeDisabled = "Safe mode disabled.",
+        performanceUnavailable = "Data unavailable in this environment.",
+        themeApplied = "Theme applied.",
+        languageChanged = "Language updated.",
+        commandRun = "Command completed.",
+        commandFailed = "Command could not run.",
+        profileMissing = "No profile exists for this experience.",
+        sessionCurrent = "Current session",
+        sessionHistory = "Session history",
+        workspaceWindows = "Available windows",
+        workspaceDescription = "Open, move, resize and save your panels.",
+    },
+}
+
+local function n3L(key)
+    local language = NEXUS3_TEXT[NEXUS3.currentLanguage] or NEXUS3_TEXT.es
+    return language[key] or NEXUS3_TEXT.es[key] or key
+end
+
+local function n3LocalizedLabel(parent, key, size, color, font)
+    local object = label(parent, n3L(key), size, color, font)
+    table.insert(NEXUS3.localizedObjects, {
+        object = object,
+        translate = function(language)
+            local dictionary = NEXUS3_TEXT[language] or NEXUS3_TEXT.es
+            return dictionary[key] or NEXUS3_TEXT.es[key] or key
+        end,
+    })
+    return object
+end
+
+local function n3LocalizedButton(parent, key, callback, dimensions)
+    local object = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        Size = dimensions or UDim2.new(1, 0, 0, 35),
+        Text = n3L(key),
+        TextColor3 = COLORS.text,
+        TextSize = 10,
+        Font = Enum.Font.GothamMedium,
+    }, parent)
+    corner(object, 8)
+    table.insert(NEXUS3.localizedObjects, {
+        object = object,
+        translate = function(language)
+            local dictionary = NEXUS3_TEXT[language] or NEXUS3_TEXT.es
+            return dictionary[key] or NEXUS3_TEXT.es[key] or key
+        end,
+    })
+    track(object.MouseButton1Click:Connect(function()
+        if callback then
+            n3SafeCall("LocalizedButton/" .. key, callback)
+        end
+    end))
+    return object
+end
+
+local function n3CreatePage(name, titleKey, description)
+    local page = createPage(name)
+    local heading = section(page, n3L(titleKey), description)
+    local titleObject = heading:FindFirstChildWhichIsA("TextLabel")
+    if titleObject then
+        table.insert(NEXUS3.localizedObjects, {
+            object = titleObject,
+            translate = function(language)
+                local dictionary = NEXUS3_TEXT[language] or NEXUS3_TEXT.es
+                return dictionary[titleKey] or NEXUS3_TEXT.es[titleKey] or titleKey
+            end,
+        })
+    end
+    return page
+end
+
+local function n3AddValueCard(parent, title, value, iconText)
+    local item = card(parent, 69)
+    local icon = label(item, iconText or "•", 13, getAccent(), Enum.Font.GothamSemibold)
+    icon.Size = UDim2.fromOffset(22, 25)
+    local titleLabel = label(item, title, 9, COLORS.muted, Enum.Font.GothamMedium)
+    titleLabel.Position = UDim2.fromOffset(30, 3)
+    titleLabel.Size = UDim2.new(1, -34, 0, 17)
+    local valueLabel = label(item, value or "--", 15, COLORS.text, Enum.Font.GothamSemibold)
+    valueLabel.Position = UDim2.fromOffset(30, 22)
+    valueLabel.Size = UDim2.new(1, -34, 0, 27)
+    return {
+        frame = item,
+        title = titleLabel,
+        value = valueLabel,
+    }
+end
+
+local function n3AddSectionDivider(parent, textValue)
+    local wrapper = create("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 24),
+    }, parent)
+    local textLabel = label(wrapper, textValue, 9, COLORS.muted, Enum.Font.GothamSemibold)
+    textLabel.Size = UDim2.new(1, 0, 1, 0)
+    local line = create("Frame", {
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, 0, 0.5, 0),
+        Size = UDim2.new(0.55, 0, 0, 1),
+    }, wrapper)
+    return wrapper
+end
+
+local function n3CreateActionRow(parent, title, detail, actionText, callback)
+    local row = create("Frame", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 56),
+    }, parent)
+    corner(row, 8)
+    local titleLabel = label(row, title, 10, COLORS.text, Enum.Font.GothamMedium)
+    titleLabel.Position = UDim2.fromOffset(11, 6)
+    titleLabel.Size = UDim2.new(1, -112, 0, 18)
+    local detailLabel = label(row, detail or "", 8, COLORS.muted)
+    detailLabel.Position = UDim2.fromOffset(11, 27)
+    detailLabel.Size = UDim2.new(1, -112, 0, 17)
+    local action = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -8, 0.5, 0),
+        Size = UDim2.fromOffset(88, 30),
+        Text = actionText or n3L("open"),
+        TextColor3 = COLORS.text,
+        TextSize = 9,
+        Font = Enum.Font.GothamMedium,
+    }, row)
+    corner(action, 7)
+    track(action.MouseButton1Click:Connect(function()
+        n3SafeCall("ActionRow/" .. title, callback or function() end)
+    end))
+    return row
+end
+
+local function n3CreateScroll(parent, height)
+    local scroll = create("ScrollingFrame", {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, height or 220),
+        CanvasSize = UDim2.new(),
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = getAccent(),
+    }, parent)
+    local layout = create("UIListLayout", {
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, scroll)
+    track(layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        scroll.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 10)
+    end))
+    return scroll, layout
+end
+
+local function n3ClearGuiList(holder, preserveLayouts)
+    for _, child in ipairs(holder:GetChildren()) do
+        if child:IsA("GuiObject") then
+            child:Destroy()
+        elseif not preserveLayouts and child:IsA("UIListLayout") then
+            child:Destroy()
+        end
+    end
+end
+
+local function n3ScrollToTop(scroll)
+    scroll.CanvasPosition = Vector2.new(0, 0)
+end
+
+local function n3BuildMetricGrid(parent, columns)
+    local holder = create("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 150),
+    }, parent)
+    local grid = create("UIGridLayout", {
+        CellPadding = UDim2.fromOffset(8, 8),
+        CellSize = UDim2.new(1 / (columns or 2), -8, 0, 69),
+        FillDirectionMaxCells = columns or 2,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, holder)
+    track(grid:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        holder.Size = UDim2.new(1, 0, 0, grid.AbsoluteContentSize.Y)
+    end))
+    return holder
+end
+
+local function n3GetSessionUptime()
+    return math.max(0, os.clock() - NEXUS3.startedClock)
+end
+
+local function n3CurrentStats()
+    local playerState = n3GetPlayerState()
+    return {
+        fps = Runtime.fps or 0,
+        ping = n3GetPing(),
+        memory = n3GetMemory(),
+        uptime = n3GetSessionUptime(),
+        health = playerState.health,
+        maxHealth = playerState.maxHealth,
+        moveSpeed = playerState.moveSpeed,
+        position = playerState.position,
+    }
+end
+
+local function n3AppendSample()
+    local now = os.clock()
+    if now - NEXUS3.lastSample < NEXUS3.sampleInterval then
+        return false
+    end
+    NEXUS3.lastSample = now
+    local current = n3CurrentStats()
+    local sample = {
+        timestamp = os.time(),
+        fps = current.fps,
+        ping = current.ping,
+        memory = current.memory,
+        uptime = current.uptime,
+    }
+    table.insert(NEXUS3.samples, sample)
+    while #NEXUS3.samples > NEXUS3.maxSamples do
+        table.remove(NEXUS3.samples, 1)
+    end
+    return true
+end
+
+local function n3SeriesAverage(key)
+    local total = 0
+    local count = 0
+    for _, sample in ipairs(NEXUS3.samples) do
+        local value = sample[key]
+        if isFiniteNumber(value) then
+            total += value
+            count += 1
+        end
+    end
+    if count == 0 then
+        return nil
+    end
+    return total / count
+end
+
+local function n3SeriesMinimum(key)
+    local minimum = nil
+    for _, sample in ipairs(NEXUS3.samples) do
+        local value = sample[key]
+        if isFiniteNumber(value) then
+            minimum = minimum and math.min(minimum, value) or value
+        end
+    end
+    return minimum
+end
+
+local function n3SeriesMaximum(key)
+    local maximum = nil
+    for _, sample in ipairs(NEXUS3.samples) do
+        local value = sample[key]
+        if isFiniteNumber(value) then
+            maximum = maximum and math.max(maximum, value) or value
+        end
+    end
+    return maximum
+end
+
+local function n3PushNotification(title, message, level, duration)
+    local item = {
+        id = HttpService:GenerateGUID(false),
+        title = n3Text(title, "NEXUS"),
+        message = n3Text(message),
+        level = level or "INFO",
+        createdAt = n3Timestamp(),
+        timestamp = os.time(),
+        read = false,
+        duration = duration or 3,
+    }
+    table.insert(NEXUS3.notifications, 1, item)
+    while #NEXUS3.notifications > NEXUS3.maxNotifications do
+        table.remove(NEXUS3.notifications)
+    end
+    return item
+end
+
+local n3OriginalNotify = notify
+notify = function(title, message, duration)
+    n3PushNotification(title, message, n3NotificationLevelFromTitle(title), duration)
+    if NEXUS3.refreshNotifications then
+        task.defer(NEXUS3.refreshNotifications)
+    end
+    return n3OriginalNotify(title, message, duration)
+end
+
+local function n3MarkNotificationRead(notificationId)
+    for _, item in ipairs(NEXUS3.notifications) do
+        if item.id == notificationId then
+            item.read = true
+            return true
+        end
+    end
+    return false
+end
+
+local function n3UnreadNotifications()
+    local count = 0
+    for _, item in ipairs(NEXUS3.notifications) do
+        if not item.read then
+            count += 1
+        end
+    end
+    return count
+end
+
+local function n3ClearNotifications(filterLevel)
+    if not filterLevel or filterLevel == "ALL" then
+        table.clear(NEXUS3.notifications)
+        return
+    end
+    for index = #NEXUS3.notifications, 1, -1 do
+        if NEXUS3.notifications[index].level == filterLevel then
+            table.remove(NEXUS3.notifications, index)
+        end
+    end
+end
+
+local function n3NotificationLevelFromTitle(title)
+    local normalized = string.lower(n3Text(title))
+    if normalized:find("error", 1, true) or normalized:find("fall", 1, true) then
+        return "ERROR"
+    end
+    if normalized:find("warn", 1, true) or normalized:find("aviso", 1, true) then
+        return "WARNING"
+    end
+    return "INFO"
+end
+
+local function n3RefreshNotificationCenter(holder, filter)
+    n3ClearGuiList(holder, true)
+    local count = 0
+    for _, item in ipairs(NEXUS3.notifications) do
+        if filter == "ALL" or item.level == filter then
+            count += 1
+            local row = create("TextButton", {
+                AutoButtonColor = false,
+                BackgroundColor3 = item.read and COLORS.panel2 or COLORS.panel3,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, -4, 0, 62),
+                Text = "",
+            }, holder)
+            corner(row, 8)
+            local marker = create("Frame", {
+                BackgroundColor3 = item.level == "ERROR" and COLORS.danger or item.level == "WARNING" and COLORS.warning or getAccent(),
+                BorderSizePixel = 0,
+                Position = UDim2.fromOffset(0, 10),
+                Size = UDim2.new(0, 3, 1, -20),
+            }, row)
+            corner(marker, 3)
+            local head = label(row, item.title, 10, COLORS.text, Enum.Font.GothamSemibold)
+            head.Position = UDim2.fromOffset(11, 6)
+            head.Size = UDim2.new(1, -20, 0, 17)
+            local body = label(row, item.message, 8, COLORS.muted)
+            body.Position = UDim2.fromOffset(11, 25)
+            body.Size = UDim2.new(1, -20, 0, 22)
+            body.TextWrapped = true
+            local stamp = label(row, item.createdAt .. "  ·  " .. item.level, 7, COLORS.muted)
+            stamp.Position = UDim2.new(0, 11, 1, -16)
+            stamp.Size = UDim2.new(1, -20, 0, 12)
+            track(row.MouseButton1Click:Connect(function()
+                n3MarkNotificationRead(item.id)
+                row.BackgroundColor3 = COLORS.panel2
+            end))
+        end
+    end
+    if count == 0 then
+        local empty = label(holder, n3L("noNotifications"), 9, COLORS.muted)
+        empty.Size = UDim2.new(1, 0, 0, 30)
+    end
+end
+
+local function n3GetFavorites()
+    if type(Config.favorites) ~= "table" then
+        Config.favorites = {}
+    end
+    return Config.favorites
+end
+
+local function n3PersistFavorites()
+    if not n3EnsureDirectory("NEXUS") then
+        return false
+    end
+    return n3WriteJson("NEXUS/favorites.json", {
+        favorites = n3GetFavorites(),
+        updatedAt = n3Timestamp(),
+    })
+end
+
+local function n3LoadFavorites()
+    local stored = n3ReadJson("NEXUS/favorites.json")
+    if type(stored) == "table" and type(stored.favorites) == "table" then
+        Config.favorites = stored.favorites
+    end
+end
+
+local function n3IsFavorite(commandName)
+    return n3ArrayContains(n3GetFavorites(), commandName)
+end
+
+local function n3ToggleFavorite(commandName)
+    local favorites = n3GetFavorites()
+    local selected
+    if n3IsFavorite(commandName) then
+        n3ArrayRemove(favorites, commandName)
+        selected = false
+    else
+        table.insert(favorites, commandName)
+        selected = true
+    end
+    n3PersistFavorites()
+    return selected
+end
+
+local function n3FindCommand(commandName)
+    for _, command in ipairs(NEXUS2.commands) do
+        if command.name == commandName then
+            return command
+        end
+    end
+    return nil
+end
+
+local function n3RunCommand(command)
+    if not command then
+        return false, "Comando no encontrado."
+    end
+    if type(command.action) ~= "function" then
+        return false, "El comando no tiene una acción válida."
+    end
+    local ok, err = n3SafeCall("Command/" .. command.name, command.action)
+    if not ok then
+        return false, err
+    end
+    n3PushLog("INFO", "Command Center", command.name)
+    return true
+end
+
+local function n3RenderCommandResults(holder, query, favoritesOnly)
+    n3ClearGuiList(holder, true)
+    local normalized = normalizeSearch(query or "")
+    local rendered = 0
+    for _, command in ipairs(NEXUS2.commands) do
+        local isFav = n3IsFavorite(command.name)
+        local searchable = command.name .. " " .. command.category .. " " .. command.description .. " " .. table.concat(command.keywords or {}, " ")
+        local matches = normalized == "" or containsText(normalizeSearch(searchable), normalized)
+        local include = matches and (not favoritesOnly or isFav)
+        if include then
+            rendered += 1
+            local row = create("Frame", {
+                BackgroundColor3 = COLORS.panel2,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, -4, 0, 55),
+            }, holder)
+            corner(row, 8)
+            local title = label(row, command.name, 9, COLORS.text, Enum.Font.GothamSemibold)
+            title.Position = UDim2.fromOffset(10, 5)
+            title.Size = UDim2.new(1, -110, 0, 17)
+            local description = label(row, command.description or command.category, 7, COLORS.muted)
+            description.Position = UDim2.fromOffset(10, 25)
+            description.Size = UDim2.new(1, -110, 0, 16)
+            local favorite = create("TextButton", {
+                AutoButtonColor = false,
+                BackgroundColor3 = COLORS.panel3,
+                BorderSizePixel = 0,
+                Position = UDim2.new(1, -82, 0.5, -14),
+                Size = UDim2.fromOffset(30, 28),
+                Text = isFav and "★" or "☆",
+                TextColor3 = isFav and getAccent() or COLORS.muted,
+                TextSize = 15,
+                Font = Enum.Font.Gotham,
+            }, row)
+            corner(favorite, 7)
+            local run = create("TextButton", {
+                AutoButtonColor = false,
+                BackgroundColor3 = getAccent(),
+                BorderSizePixel = 0,
+                Position = UDim2.new(1, -46, 0.5, -14),
+                Size = UDim2.fromOffset(38, 28),
+                Text = "Run",
+                TextColor3 = Color3.new(1, 1, 1),
+                TextSize = 8,
+                Font = Enum.Font.GothamSemibold,
+            }, row)
+            corner(run, 7)
+            track(favorite.MouseButton1Click:Connect(function()
+                local newState = n3ToggleFavorite(command.name)
+                favorite.Text = newState and "★" or "☆"
+                favorite.TextColor3 = newState and getAccent() or COLORS.muted
+                if favoritesOnly and not newState then
+                    row:Destroy()
+                end
+            end))
+            track(run.MouseButton1Click:Connect(function()
+                local ok, err = n3RunCommand(command)
+                notify("Command Center", ok and n3L("commandRun") or n3L("commandFailed") .. " " .. n3Text(err), 3)
+            end))
+        end
+    end
+    if rendered == 0 then
+        local empty = label(holder, normalized == "" and n3L("noFavorites") or n3L("noResults"), 9, COLORS.muted)
+        empty.Size = UDim2.new(1, 0, 0, 28)
+    end
+end
+
+local function n3BuildCommandCenter()
+    local page = n3CreatePage("Command Center", "commandCenter", "Busca funciones, fija favoritos y ejecuta herramientas permitidas.")
+    local searchBox = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = n3L("search"),
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 38),
+    }, page)
+    corner(searchBox, 8)
+    padding(searchBox, 10, 10, 0, 0)
+    local filters = create("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 32),
+    }, page)
+    local allFilter = button(filters, n3L("allCommands"), nil, 29)
+    allFilter.Size = UDim2.new(0.5, -4, 1, 0)
+    allFilter.Position = UDim2.new(0, 0, 0, 0)
+    local favoritesFilter = button(filters, n3L("favorites"), nil, 29)
+    favoritesFilter.Size = UDim2.new(0.5, -4, 1, 0)
+    favoritesFilter.Position = UDim2.new(0.5, 4, 0, 0)
+    local results, resultsLayout = n3CreateScroll(page, 240)
+    local favoritesOnly = false
+    local function refresh()
+        n3RenderCommandResults(results, searchBox.Text, favoritesOnly)
+    end
+    track(searchBox:GetPropertyChangedSignal("Text"):Connect(refresh))
+    track(allFilter.MouseButton1Click:Connect(function()
+        favoritesOnly = false
+        allFilter.BackgroundColor3 = getAccent()
+        favoritesFilter.BackgroundColor3 = COLORS.panel2
+        refresh()
+    end))
+    track(favoritesFilter.MouseButton1Click:Connect(function()
+        favoritesOnly = true
+        favoritesFilter.BackgroundColor3 = getAccent()
+        allFilter.BackgroundColor3 = COLORS.panel2
+        refresh()
+    end))
+    allFilter.BackgroundColor3 = getAccent()
+    NEXUS3.refreshCommands = refresh
+    addAction(page, "Exportar favoritos", "Copia los comandos favoritos como JSON.", "Exportar", function()
+        local encoded = n3Encode(n3GetFavorites())
+        if encoded and type(setclipboard) == "function" then
+            pcall(setclipboard, encoded)
+            notify("Favorites", "Favoritos copiados.")
+        else
+            notify("Favorites", "No se pudo acceder al portapapeles.")
+        end
+    end)
+    refresh()
+    return page
+end
+
+local function n3BuildNotificationPage()
+    local page = n3CreatePage("Notification Center", "notifications", "Historial local de alertas y eventos.")
+    local filterHolder = create("Frame", {
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 31),
+    }, page)
+    local filterScroll = create("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, filterHolder)
+    local list, listLayout = n3CreateScroll(page, 235)
+    local selectedFilter = "ALL"
+    local filterNames = {"ALL", "INFO", "WARNING", "ERROR"}
+    for _, filterName in ipairs(filterNames) do
+        local filterButton = create("TextButton", {
+            AutoButtonColor = false,
+            BackgroundColor3 = filterName == selectedFilter and getAccent() or COLORS.panel2,
+            BorderSizePixel = 0,
+            Size = UDim2.fromOffset(57, 29),
+            Text = filterName,
+            TextColor3 = COLORS.text,
+            TextSize = 8,
+            Font = Enum.Font.GothamSemibold,
+        }, filterHolder)
+        corner(filterButton, 7)
+        track(filterButton.MouseButton1Click:Connect(function()
+            selectedFilter = filterName
+            for _, sibling in ipairs(filterHolder:GetChildren()) do
+                if sibling:IsA("TextButton") then
+                    sibling.BackgroundColor3 = sibling == filterButton and getAccent() or COLORS.panel2
+                end
+            end
+            n3RefreshNotificationCenter(list, selectedFilter)
+        end))
+    end
+    addAction(page, "Marcar todo como leído", "Actualiza el estado de todas las notificaciones.", "Marcar", function()
+        for _, item in ipairs(NEXUS3.notifications) do
+            item.read = true
+        end
+        n3RefreshNotificationCenter(list, selectedFilter)
+    end)
+    addAction(page, "Limpiar historial", "Elimina las notificaciones de esta sesión.", "Limpiar", function()
+        n3ClearNotifications("ALL")
+        n3RefreshNotificationCenter(list, selectedFilter)
+    end)
+    n3RefreshNotificationCenter(list, selectedFilter)
+    NEXUS3.refreshNotifications = function()
+        n3RefreshNotificationCenter(list, selectedFilter)
+    end
+    return page
+end
+
+local function n3CreateGraph(parent, titleText, key, suffix, maxValue)
+    local graphCard = card(parent, 112)
+    local title = label(graphCard, titleText, 9, COLORS.muted, Enum.Font.GothamSemibold)
+    title.Size = UDim2.new(1, 0, 0, 15)
+    local currentValue = label(graphCard, "--", 11, COLORS.text, Enum.Font.GothamSemibold)
+    currentValue.Position = UDim2.new(1, -70, 0, 0)
+    currentValue.Size = UDim2.fromOffset(70, 16)
+    currentValue.TextXAlignment = Enum.TextXAlignment.Right
+    local barsHolder = create("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, 25),
+        Size = UDim2.new(1, 0, 0, 68),
+    }, graphCard)
+    local bars = {}
+    for index = 1, 30 do
+        local bar = create("Frame", {
+            BackgroundColor3 = getAccent(),
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0.5, 1),
+            Position = UDim2.new((index - 1) / 29, 0, 1, 0),
+            Size = UDim2.new(1 / 38, 0, 0, 2),
+        }, barsHolder)
+        corner(bar, 2)
+        bars[index] = bar
+    end
+    local function update(values)
+        local available = {}
+        for _, sample in ipairs(values) do
+            local value = sample[key]
+            if isFiniteNumber(value) then
+                table.insert(available, value)
+            end
+        end
+        local current = available[#available]
+        currentValue.Text = current and (string.format("%.0f", current) .. (suffix or "")) or "--"
+        local ceiling = maxValue or math.max(1, n3SeriesMaximum(key) or 1)
+        for index, bar in ipairs(bars) do
+            local value = available[math.max(1, #available - #bars + index)] or 0
+            local ratio = math.clamp(value / ceiling, 0.025, 1)
+            bar.Size = UDim2.new(1 / 38, 0, 0, math.max(2, 64 * ratio))
+            bar.BackgroundColor3 = getAccent()
+        end
+    end
+    return {
+        card = graphCard,
+        update = update,
+        value = currentValue,
+        bars = bars,
+    }
+end
+
+local function n3BuildPerformancePage()
+    local page = n3CreatePage("Performance Monitor", "performance", "Métricas disponibles en el cliente. Algunas dependen de Roblox y del executor.")
+    local grid = n3BuildMetricGrid(page, 2)
+    local fpsMetric = n3AddValueCard(grid, "FPS", "--", "◷")
+    local pingMetric = n3AddValueCard(grid, "PING", "--", "⇄")
+    local memoryMetric = n3AddValueCard(grid, "MEMORY", "--", "▤")
+    local uptimeMetric = n3AddValueCard(grid, "UPTIME", "--", "◴")
+    local averageCard = card(page, 60)
+    local averageLabel = label(averageCard, "AVERAGES", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    averageLabel.Size = UDim2.new(1, 0, 0, 14)
+    local averageValue = label(averageCard, "FPS avg: --     Ping avg: --", 9, COLORS.text)
+    averageValue.Position = UDim2.fromOffset(0, 22)
+    averageValue.Size = UDim2.new(1, 0, 0, 20)
+    local fpsGraph = n3CreateGraph(page, "FPS HISTORY", "fps", " FPS", 120)
+    local pingGraph = n3CreateGraph(page, "PING HISTORY", "ping", " ms", 250)
+    local memoryGraph = n3CreateGraph(page, "MEMORY HISTORY", "memory", " MB", 1500)
+    local playerCard = card(page, 76)
+    local playerTitle = label(playerCard, "PLAYER STATE", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    playerTitle.Size = UDim2.new(1, 0, 0, 15)
+    local playerStateLabel = label(playerCard, "Health: --  |  Speed: --", 9, COLORS.text)
+    playerStateLabel.Position = UDim2.fromOffset(0, 22)
+    playerStateLabel.Size = UDim2.new(1, 0, 0, 18)
+    local coordinates = label(playerCard, "Position: --", 8, COLORS.muted)
+    coordinates.Position = UDim2.fromOffset(0, 43)
+    coordinates.Size = UDim2.new(1, 0, 0, 17)
+    local function refresh()
+        local current = n3CurrentStats()
+        fpsMetric.value.Text = tostring(current.fps)
+        pingMetric.value.Text = current.ping and (tostring(math.floor(current.ping + 0.5)) .. " ms") or "--"
+        memoryMetric.value.Text = current.memory and (string.format("%.0f MB", current.memory)) or "--"
+        uptimeMetric.value.Text = n3FormatDuration(current.uptime)
+        local averageFps = n3SeriesAverage("fps")
+        local averagePing = n3SeriesAverage("ping")
+        averageValue.Text = "FPS avg: " .. (averageFps and string.format("%.1f", averageFps) or "--") .. "     Ping avg: " .. (averagePing and string.format("%.0f ms", averagePing) or "--")
+        fpsGraph.update(NEXUS3.samples)
+        pingGraph.update(NEXUS3.samples)
+        memoryGraph.update(NEXUS3.samples)
+        local state = n3GetPlayerState()
+        playerStateLabel.Text = "Health: " .. (state.health and string.format("%.0f / %.0f", state.health, state.maxHealth) or "--") .. "  |  Speed: " .. (state.moveSpeed and string.format("%.1f", state.moveSpeed) or "--")
+        if state.position then
+            coordinates.Text = string.format("Position: %.1f, %.1f, %.1f", state.position.X, state.position.Y, state.position.Z)
+        else
+            coordinates.Text = "Position: --"
+        end
+    end
+    addAction(page, "Actualizar métricas", "Solicita una actualización de los valores actuales.", "Actualizar", refresh)
+    addAction(page, "Limpiar muestras", "Borra el historial gráfico de esta sesión.", "Limpiar", function()
+        table.clear(NEXUS3.samples)
+        refresh()
+    end)
+    refresh()
+    NEXUS3.refreshPerformance = refresh
+    return page
+end
+
+local function n3BuildDashboardPage()
+    local page = n3CreatePage("NEXUS Dashboard", "dashboard", "Resumen de estado y accesos a tus herramientas.")
+    local hero = card(page, 78)
+    local brand = label(hero, "NEXUS  /  CONTROL SUITE", 14, COLORS.text, Enum.Font.GothamBold)
+    brand.Size = UDim2.new(1, 0, 0, 23)
+    local sub = label(hero, "Version " .. NEXUS3.version .. "   ·   Android-first", 8, COLORS.muted)
+    sub.Position = UDim2.fromOffset(0, 28)
+    sub.Size = UDim2.new(1, 0, 0, 16)
+    local status = label(hero, NEXUS3.safeMode and "SAFE MODE ACTIVE" or "SYSTEM READY", 8, NEXUS3.safeMode and COLORS.warning or COLORS.success, Enum.Font.GothamSemibold)
+    status.Position = UDim2.fromOffset(0, 50)
+    status.Size = UDim2.new(1, 0, 0, 14)
+    local grid = n3BuildMetricGrid(page, 2)
+    local fps = n3AddValueCard(grid, "FPS", "--", "◷")
+    local ping = n3AddValueCard(grid, "PING", "--", "⇄")
+    local uptime = n3AddValueCard(grid, "SESSION", "--", "◴")
+    local unread = n3AddValueCard(grid, "UNREAD", "0", "●")
+    local place = card(page, 62)
+    local placeName = label(place, "EXPERIENCE", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    placeName.Size = UDim2.new(1, 0, 0, 14)
+    local placeInfo = label(place, game.Name .. "  ·  " .. tostring(game.PlaceId), 9, COLORS.text)
+    placeInfo.Position = UDim2.fromOffset(0, 22)
+    placeInfo.Size = UDim2.new(1, 0, 0, 18)
+    local quick = card(page, 155)
+    local quickTitle = label(quick, "QUICK ACCESS", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    quickTitle.Size = UDim2.new(1, 0, 0, 15)
+    local quickActions = {
+        {"Command Center", "⌕", "Command Center"},
+        {"Performance Monitor", "◷", "Performance Monitor"},
+        {"Workspace", "▦", "Workspace"},
+        {"Notification Center", "●", "Notification Center"},
+    }
+    for index, item in ipairs(quickActions) do
+        local action = create("TextButton", {
+            AutoButtonColor = false,
+            BackgroundColor3 = COLORS.panel3,
+            BorderSizePixel = 0,
+            Position = UDim2.new(((index - 1) % 2) * 0.5, (index - 1) % 2 == 0 and 0 or 4, 0, 24 + math.floor((index - 1) / 2) * 43),
+            Size = UDim2.new(0.5, -4, 0, 35),
+            Text = item[2] .. "  " .. item[1],
+            TextColor3 = COLORS.text,
+            TextSize = 8,
+            Font = Enum.Font.GothamMedium,
+        }, quick)
+        corner(action, 7)
+        track(action.MouseButton1Click:Connect(function()
+            selectTab(item[3])
+        end))
+    end
+    local function refresh()
+        local current = n3CurrentStats()
+        fps.value.Text = tostring(current.fps)
+        ping.value.Text = current.ping and (tostring(math.floor(current.ping + 0.5)) .. " ms") or "--"
+        uptime.value.Text = n3FormatDuration(current.uptime)
+        unread.value.Text = tostring(n3UnreadNotifications())
+        status.Text = NEXUS3.safeMode and "SAFE MODE ACTIVE" or "SYSTEM READY"
+        status.TextColor3 = NEXUS3.safeMode and COLORS.warning or COLORS.success
+    end
+    refresh()
+    NEXUS3.refreshDashboard = refresh
+    return page
+end
+
+local function n3ClampWindowPosition(position, size)
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return position
+    end
+    local viewport = camera.ViewportSize
+    local absoluteX = position.X.Scale * viewport.X + position.X.Offset
+    local absoluteY = position.Y.Scale * viewport.Y + position.Y.Offset
+    local width = size.X.Offset
+    local height = size.Y.Offset
+    local minX = math.min(width / 2, viewport.X / 2)
+    local maxX = math.max(minX, viewport.X - minX)
+    local minY = math.min(height / 2, viewport.Y / 2)
+    local maxY = math.max(minY, viewport.Y - minY)
+    local x = math.clamp(absoluteX, minX, maxX)
+    local y = math.clamp(absoluteY, minY, maxY)
+    return UDim2.fromOffset(x, y)
+end
+
+local function n3GetWorkspaceLayout(name)
+    if type(Config.workspaceLayouts) ~= "table" then
+        Config.workspaceLayouts = {}
+    end
+    return Config.workspaceLayouts[name]
+end
+
+local function n3SetWorkspaceLayout(name, layout)
+    if type(Config.workspaceLayouts) ~= "table" then
+        Config.workspaceLayouts = {}
+    end
+    Config.workspaceLayouts[name] = n3Copy(layout)
+end
+
+local function n3WindowLayoutSnapshot(window)
+    return {
+        xScale = window.root.Position.X.Scale,
+        xOffset = window.root.Position.X.Offset,
+        yScale = window.root.Position.Y.Scale,
+        yOffset = window.root.Position.Y.Offset,
+        width = window.root.Size.X.Offset,
+        height = window.root.Size.Y.Offset,
+        visible = window.root.Visible,
+        dock = window.dock or "free",
+    }
+end
+
+local function n3ApplyWindowLayout(window, layout)
+    if type(layout) ~= "table" then
+        return false
+    end
+    local width = n3Clamp(layout.width, 180, 720, window.defaultWidth)
+    local height = n3Clamp(layout.height, 120, 650, window.defaultHeight)
+    window.root.Size = UDim2.fromOffset(width, height)
+    window.root.Position = UDim2.new(
+        n3Clamp(layout.xScale, 0, 1, 0.5),
+        n3Clamp(layout.xOffset, -2000, 2000, 0),
+        n3Clamp(layout.yScale, 0, 1, 0.5),
+        n3Clamp(layout.yOffset, -2000, 2000, 0)
+    )
+    window.root.Position = n3ClampWindowPosition(window.root.Position, window.root.Size)
+    window.root.Visible = layout.visible == true
+    window.dock = layout.dock or "free"
+    return true
+end
+
+local function n3DockWindow(window, side)
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return false
+    end
+    local viewport = camera.ViewportSize
+    local width = window.root.Size.X.Offset
+    local height = window.root.Size.Y.Offset
+    local position
+    if side == "left" then
+        position = UDim2.fromOffset(width / 2 + 8, viewport.Y / 2)
+    elseif side == "right" then
+        position = UDim2.fromOffset(viewport.X - width / 2 - 8, viewport.Y / 2)
+    elseif side == "top" then
+        position = UDim2.fromOffset(viewport.X / 2, height / 2 + 8)
+    elseif side == "bottom" then
+        position = UDim2.fromOffset(viewport.X / 2, viewport.Y - height / 2 - 8)
+    else
+        window.dock = "free"
+        return true
+    end
+    window.root.Position = n3ClampWindowPosition(position, window.root.Size)
+    window.dock = side
+    return true
+end
+
+local function n3ChooseDock(window)
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return "free"
+    end
+    local viewport = camera.ViewportSize
+    local absolute = window.root.AbsolutePosition
+    local size = window.root.AbsoluteSize
+    local edge = 24
+    if absolute.X <= edge then return "left" end
+    if absolute.X + size.X >= viewport.X - edge then return "right" end
+    if absolute.Y <= edge then return "top" end
+    if absolute.Y + size.Y >= viewport.Y - edge then return "bottom" end
+    return "free"
+end
+
+local n3RaiseWorkspaceWindow
+
+local function n3CreateWorkspaceWindow(name, titleText, width, height, builder)
+    local existing = NEXUS3.workspaceWindows[name]
+    if existing and existing.root and existing.root.Parent then
+        existing.root.Visible = true
+        existing.root.ZIndex = 70 + #NEXUS3.workspaceWindows
+        return existing
+    end
+    local defaultWidth = width or 300
+    local defaultHeight = height or 230
+    local root = create("Frame", {
+        Name = "NEXUS3_Window_" .. name:gsub("%W", ""),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(defaultWidth, defaultHeight),
+        BackgroundColor3 = COLORS.background,
+        BackgroundTransparency = Config.themeTransparency or 0,
+        BorderSizePixel = 0,
+        Visible = false,
+        ZIndex = 70 + #NEXUS3.workspaceWindows,
+    }, ScreenGui)
+    corner(root, 11)
+    local header = create("Frame", {
+        BackgroundColor3 = COLORS.panel,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 39),
+        ZIndex = root.ZIndex + 1,
+    }, root)
+    corner(header, 11)
+    local title = label(header, titleText, 10, COLORS.text, Enum.Font.GothamSemibold)
+    title.Position = UDim2.fromOffset(12, 0)
+    title.Size = UDim2.new(1, -80, 1, 0)
+    title.ZIndex = root.ZIndex + 2
+    local close = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -32, 0, 6),
+        Size = UDim2.fromOffset(25, 25),
+        Text = "×",
+        TextColor3 = COLORS.muted,
+        TextSize = 15,
+        ZIndex = root.ZIndex + 2,
+    }, header)
+    corner(close, 7)
+    local body = create("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(10, 48),
+        Size = UDim2.new(1, -20, 1, -58),
+        ZIndex = root.ZIndex + 1,
+    }, root)
+    local resizeGrip = create("TextButton", {
+        AutoButtonColor = false,
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -5, 1, -5),
+        Size = UDim2.fromOffset(18, 18),
+        Text = "◢",
+        TextColor3 = COLORS.muted,
+        TextSize = 10,
+        ZIndex = root.ZIndex + 3,
+    }, root)
+    corner(resizeGrip, 5)
+    local window = {
+        name = name,
+        title = titleText,
+        root = root,
+        header = header,
+        body = body,
+        close = close,
+        resizeGrip = resizeGrip,
+        defaultWidth = defaultWidth,
+        defaultHeight = defaultHeight,
+        dock = "free",
+        busy = false,
+        wasOpened = false,
+    }
+    NEXUS3.workspaceWindows[name] = window
+    track(close.MouseButton1Click:Connect(function()
+        root.Visible = false
+    end))
+    local dragStart
+    local originalPosition
+    local dragInput
+    track(header.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            n3RaiseWorkspaceWindow(window)
+            dragStart = input.Position
+            originalPosition = root.Position
+            dragInput = input
+            window.busy = true
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if window.busy and dragStart and (input == dragInput or input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - dragStart
+            root.Position = n3ClampWindowPosition(UDim2.new(
+                originalPosition.X.Scale,
+                originalPosition.X.Offset + delta.X,
+                originalPosition.Y.Scale,
+                originalPosition.Y.Offset + delta.Y
+            ), root.Size)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if window.busy and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            window.busy = false
+            window.dock = n3ChooseDock(window)
+            if window.dock ~= "free" then
+                n3DockWindow(window, window.dock)
+            end
+        end
+    end))
+    local resizeStart
+    local originalSize
+    local resizing = false
+    track(resizeGrip.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            resizing = true
+            resizeStart = input.Position
+            originalSize = root.Size
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if resizing and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - resizeStart
+            local camera = workspace.CurrentCamera
+            local maxWidth = camera and math.max(220, camera.ViewportSize.X - 20) or 720
+            local maxHeight = camera and math.max(150, camera.ViewportSize.Y - 30) or 650
+            local newWidth = math.clamp(originalSize.X.Offset + delta.X, 180, maxWidth)
+            local newHeight = math.clamp(originalSize.Y.Offset + delta.Y, 120, maxHeight)
+            root.Size = UDim2.fromOffset(newWidth, newHeight)
+            root.Position = n3ClampWindowPosition(root.Position, root.Size)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if resizing and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            resizing = false
+        end
+    end))
+    if builder then
+        n3SafeCall("WorkspaceBuilder/" .. name, builder, body, window)
+    end
+    local saved = n3GetWorkspaceLayout(name)
+    if saved then
+        n3ApplyWindowLayout(window, saved)
+    end
+    return window
+end
+
+local function n3SaveWorkspaceLayout()
+    local savedCount = 0
+    for name, window in pairs(NEXUS3.workspaceWindows) do
+        n3SetWorkspaceLayout(name, n3WindowLayoutSnapshot(window))
+        savedCount += 1
+    end
+    local ok, err = saveConfig()
+    return ok, savedCount, err
+end
+
+local function n3RestoreWorkspaceLayout()
+    local restored = 0
+    for name, window in pairs(NEXUS3.workspaceWindows) do
+        local layout = n3GetWorkspaceLayout(name)
+        if layout and n3ApplyWindowLayout(window, layout) then
+            restored += 1
+        end
+    end
+    return restored
+end
+
+local function n3ResetWorkspaceLayout()
+    for _, window in pairs(NEXUS3.workspaceWindows) do
+        window.root.Position = UDim2.fromScale(0.5, 0.5)
+        window.root.Size = UDim2.fromOffset(window.defaultWidth, window.defaultHeight)
+        window.root.Visible = false
+        window.dock = "free"
+    end
+    Config.workspaceLayouts = {}
+    return true
+end
+
+local function n3WindowQuickNotes(body)
+    local notes = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        MultiLine = true,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        PlaceholderText = "Notas locales de esta sesión...",
+        Text = Config.workspaceNotes or "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.fromScale(1, 1),
+    }, body)
+    corner(notes, 8)
+    padding(notes, 10, 10, 8, 8)
+    track(notes.FocusLost:Connect(function()
+        Config.workspaceNotes = notes.Text
+        saveConfig()
+    end))
+end
+
+local function n3WindowSessionSummary(body)
+    local view = label(body, "", 9, COLORS.muted)
+    view.Size = UDim2.fromScale(1, 1)
+    view.TextYAlignment = Enum.TextYAlignment.Top
+    local function refresh()
+        local state = n3GetPlayerState()
+        view.Text = table.concat({
+            "PLAYER  " .. LocalPlayer.Name,
+            "DISPLAY  " .. LocalPlayer.DisplayName,
+            "USER ID  " .. tostring(LocalPlayer.UserId),
+            "PLACE  " .. tostring(game.PlaceId),
+            "JOB  " .. tostring(game.JobId),
+            "SESSION  " .. n3FormatDuration(n3GetSessionUptime()),
+            "HEALTH  " .. (state.health and string.format("%.0f / %.0f", state.health, state.maxHealth) or "--"),
+            "SPEED  " .. (state.moveSpeed and string.format("%.1f", state.moveSpeed) or "--"),
+            "POSITION  " .. (state.position and string.format("%.1f, %.1f, %.1f", state.position.X, state.position.Y, state.position.Z) or "--"),
+        }, "\n\n")
+    end
+    refresh()
+    local refreshButton = button(body, "Refresh", refresh, 30)
+    refreshButton.Position = UDim2.new(1, -85, 1, -33)
+    refreshButton.Size = UDim2.fromOffset(80, 28)
+end
+
+local function n3WindowQuickSettings(body)
+    local scroll, layout = n3CreateScroll(body, 205)
+    section(scroll, "Quick settings", "Ajustes que puedes cambiar sin abrir una pestaña.")
+    addToggle(scroll, "Notifications", "Avisos locales de NEXUS.", Config.notifications, function(value)
+        Config.notifications = value
+    end)
+    addToggle(scroll, "Anti-idle helper", "Control del evento local de inactividad.", Runtime.antiIdle, function(value)
+        Runtime.antiIdle = value
+        Config.antiIdle = value
+    end)
+    addToggle(scroll, "FPS label", "Muestra u oculta el contador.", Config.showFps, function(value)
+        Config.showFps = value
+        fpsValue.Visible = value
+    end)
+    addToggle(scroll, "Coordinates", "Muestra u oculta la posición local.", Config.showCoordinates, function(value)
+        Config.showCoordinates = value
+        coordinateLabel.Visible = value
+    end)
+end
+
+local function n3WindowPerformance(body)
+    local fps = label(body, "FPS  --", 12, COLORS.text, Enum.Font.GothamSemibold)
+    fps.Size = UDim2.new(1, 0, 0, 22)
+    local ping = label(body, "PING  --", 10, COLORS.muted)
+    ping.Position = UDim2.fromOffset(0, 27)
+    ping.Size = UDim2.new(1, 0, 0, 18)
+    local memory = label(body, "MEMORY  --", 10, COLORS.muted)
+    memory.Position = UDim2.fromOffset(0, 50)
+    memory.Size = UDim2.new(1, 0, 0, 18)
+    local uptime = label(body, "UPTIME  --", 10, COLORS.muted)
+    uptime.Position = UDim2.fromOffset(0, 73)
+    uptime.Size = UDim2.new(1, 0, 0, 18)
+    local function refresh()
+        local values = n3CurrentStats()
+        fps.Text = "FPS  " .. tostring(values.fps)
+        ping.Text = "PING  " .. (values.ping and string.format("%.0f ms", values.ping) or "--")
+        memory.Text = "MEMORY  " .. (values.memory and string.format("%.0f MB", values.memory) or "--")
+        uptime.Text = "UPTIME  " .. n3FormatDuration(values.uptime)
+    end
+    refresh()
+    NEXUS3.windowPerformanceRefresh = refresh
+end
+
+local function n3WindowNotifications(body)
+    local scroll, layout = n3CreateScroll(body, 190)
+    local function refresh()
+        n3RefreshNotificationCenter(scroll, "ALL")
+    end
+    refresh()
+    NEXUS3.refreshWindowNotifications = refresh
+    local refreshButton = button(body, "Refresh notifications", refresh, 29)
+    refreshButton.Position = UDim2.new(1, -120, 1, -30)
+    refreshButton.Size = UDim2.fromOffset(115, 25)
+end
+
+local function n3WindowCommandPalette(body)
+    local search = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "Type a command...",
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 35),
+    }, body)
+    corner(search, 8)
+    padding(search, 10, 10, 0, 0)
+    local scroll, layout = n3CreateScroll(body, 145)
+    scroll.Position = UDim2.fromOffset(0, 43)
+    local function refresh()
+        n3RenderCommandResults(scroll, search.Text, false)
+    end
+    track(search:GetPropertyChangedSignal("Text"):Connect(refresh))
+    refresh()
+end
+
+local function n3CreateWorkspaceWindows()
+    NEXUS3.workspaceFactories = {
+        {
+            name = "Notes",
+            title = "Quick Notes",
+            width = 280,
+            height = 250,
+            builder = n3WindowQuickNotes,
+            description = "Bloc de notas local con guardado de sesión.",
+        },
+        {
+            name = "Session",
+            title = "Session Summary",
+            width = 300,
+            height = 230,
+            builder = n3WindowSessionSummary,
+            description = "Datos del jugador, experiencia y sesión.",
+        },
+        {
+            name = "Quick Settings",
+            title = "Quick Settings",
+            width = 290,
+            height = 295,
+            builder = n3WindowQuickSettings,
+            description = "Interruptores para opciones frecuentes.",
+        },
+        {
+            name = "Performance",
+            title = "Performance Widget",
+            width = 245,
+            height = 175,
+            builder = n3WindowPerformance,
+            description = "FPS, ping, memoria y tiempo activo.",
+        },
+        {
+            name = "Notifications",
+            title = "Notification Inbox",
+            width = 300,
+            height = 270,
+            builder = n3WindowNotifications,
+            description = "Acceso rápido al historial de alertas.",
+        },
+        {
+            name = "Command Palette",
+            title = "Command Palette",
+            width = 310,
+            height = 245,
+            builder = n3WindowCommandPalette,
+            description = "Buscador compacto de comandos.",
+        },
+    }
+    for _, factory in ipairs(NEXUS3.workspaceFactories) do
+        n3CreateWorkspaceWindow(factory.name, factory.title, factory.width, factory.height, factory.builder)
+    end
+end
+
+n3RaiseWorkspaceWindow = function(window)
+    NEXUS3.zCounter += 1
+    if NEXUS3.zCounter > 90 then
+        NEXUS3.zCounter = 71
+    end
+    local base = NEXUS3.zCounter
+    window.root.ZIndex = base
+    for _, descendant in ipairs(window.root:GetDescendants()) do
+        if descendant:IsA("GuiObject") then
+            local depth = 1
+            local ancestor = descendant.Parent
+            while ancestor and ancestor ~= window.root do
+                if ancestor:IsA("GuiObject") then
+                    depth += 1
+                end
+                ancestor = ancestor.Parent
+            end
+            descendant.ZIndex = base + depth
+        end
+    end
+end
+
+local function n3OpenWorkspaceWindow(name)
+    local window = NEXUS3.workspaceWindows[name]
+    if not window then
+        return false, "No existe esa ventana."
+    end
+    if not window.wasOpened and not n3GetWorkspaceLayout(name) then
+        NEXUS3.openCount += 1
+        local index = NEXUS3.openCount
+        local offset = ((index - 1) % 5) * 28
+        window.root.Position = UDim2.fromOffset(
+            math.max(window.defaultWidth / 2 + 10, 90 + offset),
+            math.max(window.defaultHeight / 2 + 10, 110 + offset)
+        )
+        window.root.Position = n3ClampWindowPosition(window.root.Position, window.root.Size)
+    end
+    window.wasOpened = true
+    window.root.Visible = true
+    n3RaiseWorkspaceWindow(window)
+    return true
+end
+
+local function n3ApplyWorkspacePreset(presetName)
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return false, "Camera unavailable."
+    end
+    local viewport = camera.ViewportSize
+    local definitions = {
+        Focus = {
+            {name = "Performance", x = 0.5, y = 0.5, w = 270, h = 190},
+        },
+        Creator = {
+            {name = "Notes", x = 0.28, y = 0.48, w = 285, h = 250},
+            {name = "Session", x = 0.74, y = 0.42, w = 300, h = 225},
+            {name = "Quick Settings", x = 0.52, y = 0.78, w = 285, h = 295},
+        },
+        Monitor = {
+            {name = "Performance", x = 0.26, y = 0.38, w = 260, h = 190},
+            {name = "Notifications", x = 0.74, y = 0.4, w = 300, h = 270},
+            {name = "Session", x = 0.5, y = 0.78, w = 300, h = 225},
+        },
+    }
+    local preset = definitions[presetName]
+    if not preset then
+        return false, "Unknown workspace preset."
+    end
+    for _, window in pairs(NEXUS3.workspaceWindows) do
+        window.root.Visible = false
+    end
+    for _, definition in ipairs(preset) do
+        local window = NEXUS3.workspaceWindows[definition.name]
+        if window then
+            window.root.Size = UDim2.fromOffset(definition.w, definition.h)
+            window.root.Position = UDim2.fromOffset(viewport.X * definition.x, viewport.Y * definition.y)
+            window.root.Position = n3ClampWindowPosition(window.root.Position, window.root.Size)
+            window.root.Visible = true
+            window.dock = "free"
+            window.wasOpened = true
+        end
+    end
+    Config.lastWorkspacePreset = presetName
+    return true
+end
+
+local function n3BuildWorkspacePage()
+    local page = n3CreatePage("Workspace", "workspace", n3L("workspaceDescription"))
+    local layoutCard = card(page, 76)
+    local layoutTitle = label(layoutCard, "WORKSPACE LAYOUT", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    layoutTitle.Size = UDim2.new(1, 0, 0, 15)
+    local layoutDescription = label(layoutCard, "Guarda posiciones, tamaños, acoplamiento y visibilidad.", 8, COLORS.text)
+    layoutDescription.Position = UDim2.fromOffset(0, 22)
+    layoutDescription.Size = UDim2.new(1, 0, 0, 16)
+    addAction(page, "Guardar distribución", "Guarda la disposición de las ventanas.", "Guardar", function()
+        local ok, count, err = n3SaveWorkspaceLayout()
+        notify("Workspace", ok and ("Guardadas " .. tostring(count) .. " ventanas.") or n3Text(err), 3)
+    end)
+    addAction(page, "Restaurar distribución", "Recupera la última distribución guardada.", "Restaurar", function()
+        local count = n3RestoreWorkspaceLayout()
+        notify("Workspace", n3L("layoutRestored") .. " " .. tostring(count), 3)
+    end)
+    addAction(page, "Restablecer distribución", "Regresa las ventanas a su tamaño y posición inicial.", "Restablecer", function()
+        n3ResetWorkspaceLayout()
+        notify("Workspace", "Distribución restablecida.")
+    end)
+    n3AddSectionDivider(page, "WORKSPACE PRESETS")
+    addAction(page, "Focus layout", "Solo monitor de rendimiento.", "Aplicar", function()
+        n3ApplyWorkspacePreset("Focus")
+    end)
+    addAction(page, "Creator layout", "Notas, sesión y ajustes rápidos.", "Aplicar", function()
+        n3ApplyWorkspacePreset("Creator")
+    end)
+    addAction(page, "Monitor layout", "Rendimiento, alertas y sesión.", "Aplicar", function()
+        n3ApplyWorkspacePreset("Monitor")
+    end)
+    n3AddSectionDivider(page, n3L("workspaceWindows"))
+    for _, factory in ipairs(NEXUS3.workspaceFactories) do
+        n3CreateActionRow(page, factory.title, factory.description, n3L("open"), function()
+            n3OpenWorkspaceWindow(factory.name)
+        end)
+    end
+    return page
+end
+
+local function n3BuildSessionPage()
+    local page = n3CreatePage("Session Manager", "sessions", "Historial local de visitas y duración de sesión.")
+    local current = card(page, 91)
+    local currentTitle = label(current, n3L("sessionCurrent"), 9, COLORS.muted, Enum.Font.GothamSemibold)
+    currentTitle.Size = UDim2.new(1, 0, 0, 16)
+    local currentPlace = label(current, game.Name .. "  ·  " .. tostring(game.PlaceId), 10, COLORS.text)
+    currentPlace.Position = UDim2.fromOffset(0, 24)
+    currentPlace.Size = UDim2.new(1, 0, 0, 18)
+    local currentTime = label(current, n3FormatDuration(n3GetSessionUptime()), 13, getAccent(), Enum.Font.GothamSemibold)
+    currentTime.Position = UDim2.fromOffset(0, 49)
+    currentTime.Size = UDim2.new(1, 0, 0, 22)
+    local history, historyLayout = n3CreateScroll(page, 230)
+    local function refresh()
+        currentTime.Text = n3FormatDuration(n3GetSessionUptime())
+        n3ClearGuiList(history, true)
+        for index = #NEXUS3.sessions, 1, -1 do
+            local item = NEXUS3.sessions[index]
+            local title = n3Text(item.placeName, "Unknown experience")
+            local duration = n3FormatDuration(item.durationSeconds or 0)
+            local status = n3Text(item.status, "unknown")
+            local row = create("Frame", {
+                BackgroundColor3 = COLORS.panel2,
+                BorderSizePixel = 0,
+                Size = UDim2.new(1, -4, 0, 58),
+            }, history)
+            corner(row, 8)
+            local name = label(row, title, 9, COLORS.text, Enum.Font.GothamMedium)
+            name.Position = UDim2.fromOffset(10, 6)
+            name.Size = UDim2.new(1, -20, 0, 17)
+            local details = label(row, tostring(item.placeId) .. "  ·  " .. duration .. "  ·  " .. status, 8, COLORS.muted)
+            details.Position = UDim2.fromOffset(10, 28)
+            details.Size = UDim2.new(1, -20, 0, 16)
+        end
+        if #NEXUS3.sessions == 0 then
+            local empty = label(history, n3L("noSessions"), 9, COLORS.muted)
+            empty.Size = UDim2.new(1, 0, 0, 28)
+        end
+    end
+    addAction(page, "Exportar historial", "Copia las sesiones guardadas como JSON.", "Exportar", function()
+        local encoded = n3Encode({sessions = NEXUS3.sessions})
+        if encoded and type(setclipboard) == "function" then
+            pcall(setclipboard, encoded)
+            notify("Sessions", "Historial copiado.")
+        else
+            notify("Sessions", "No se pudo exportar al portapapeles.")
+        end
+    end)
+    addAction(page, "Limpiar historial", "Elimina el historial de sesiones guardado.", "Limpiar", function()
+        table.clear(NEXUS3.sessions)
+        n3PersistSessionHistory()
+        refresh()
+    end)
+    refresh()
+    NEXUS3.refreshSessions = refresh
+    NEXUS3.refreshSessionClock = function()
+        currentTime.Text = n3FormatDuration(n3GetSessionUptime())
+    end
+    return page
+end
+
+local function n3BuildRecoveryPage()
+    local page = n3CreatePage("Recovery Center", "recovery", "Respalda ajustes y recupera configuraciones compatibles.")
+    local state = card(page, 72)
+    local stateTitle = label(state, "RECOVERY STATUS", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    stateTitle.Size = UDim2.new(1, 0, 0, 15)
+    local stateText = label(state, NEXUS3.safeMode and "Safe Mode: ON" or "Safe Mode: OFF", 11, NEXUS3.safeMode and COLORS.warning or COLORS.success)
+    stateText.Position = UDim2.fromOffset(0, 24)
+    stateText.Size = UDim2.new(1, 0, 0, 20)
+    addToggle(page, n3L("safeMode"), "Pausa módulos visuales opcionales al activarse.", NEXUS3.safeMode, function(enabled)
+        n3SetSafeMode(enabled)
+        stateText.Text = enabled and "Safe Mode: ON" or "Safe Mode: OFF"
+        stateText.TextColor3 = enabled and COLORS.warning or COLORS.success
+    end)
+    addAction(page, "Crear respaldo", "Genera una copia independiente de tus ajustes actuales.", "Crear", function()
+        local ok, result = n3BackupCurrentConfig()
+        notify("Recovery", ok and (n3L("backupCreated") .. " " .. result) or n3Text(result), 4)
+    end)
+    addAction(page, "Cargar perfil de esta experiencia", "Restaura solo los ajustes asociados al PlaceId actual.", "Cargar", function()
+        local ok, result = n3LoadPlaceProfile()
+        notify("Recovery", ok and ("Perfil cargado: " .. n3Text(result)) or n3Text(result), 4)
+    end)
+    addAction(page, "Guardar perfil de esta experiencia", "Guarda una configuración independiente para este juego.", "Guardar", function()
+        local ok, err = n3SavePlaceProfile()
+        notify("Recovery", ok and "Perfil de experiencia guardado." or n3Text(err), 4)
+    end)
+    local backupCard = card(page, 164)
+    local backupTitle = label(backupCard, "AVAILABLE BACKUPS", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    backupTitle.Size = UDim2.new(1, 0, 0, 16)
+    local backupScroll, backupLayout = n3CreateScroll(backupCard, 128)
+    backupScroll.Position = UDim2.fromOffset(0, 24)
+    local function refreshBackups()
+        n3ClearGuiList(backupScroll, true)
+        local files = n3ListBackups()
+        for _, path in ipairs(files) do
+            local fileName = n3Text(path):match("([^/]+)$") or path
+            n3CreateActionRow(backupScroll, fileName, "Respaldo local", "Restaurar", function()
+                local ok, err = n3RestoreBackup(path)
+                notify("Recovery", ok and n3L("backupRestored") or n3Text(err), 4)
+            end)
+        end
+        if #files == 0 then
+            local empty = label(backupScroll, "No hay respaldos todavía.", 8, COLORS.muted)
+            empty.Size = UDim2.new(1, 0, 0, 24)
+        end
+    end
+    addAction(page, "Actualizar respaldos", "Vuelve a leer la carpeta de copias de seguridad.", "Actualizar", refreshBackups)
+    addAction(page, "Exportar configuración", "Copia un paquete JSON portable.", "Exportar", function()
+        local encoded, err = n3ExportCurrentSettings()
+        if encoded and type(setclipboard) == "function" then
+            local ok = pcall(setclipboard, encoded)
+            notify("Recovery", ok and "Paquete copiado." or "No se pudo copiar.")
+        else
+            notify("Recovery", n3Text(err or "Portapapeles no disponible."))
+        end
+    end)
+    refreshBackups()
+    return page
+end
+
+local n3ApplyThemeToWorkspace
+
+local function n3BuildAppearancePage()
+    local page = n3CreatePage("Appearance Studio", "appearance", "Ajusta acento, transparencia, escala y presets de interfaz.")
+    local previewCard = card(page, 68)
+    local swatch = create("Frame", {
+        BackgroundColor3 = getAccent(),
+        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(42, 42),
+    }, previewCard)
+    corner(swatch, 9)
+    local currentHex = label(previewCard, rgbToHex(getAccent()), 12, COLORS.text, Enum.Font.Code)
+    currentHex.Position = UDim2.fromOffset(53, 0)
+    currentHex.Size = UDim2.new(1, -58, 0, 21)
+    local currentRgb = label(previewCard, "RGB " .. table.concat(colorToArray(getAccent()), ", "), 8, COLORS.muted)
+    currentRgb.Position = UDim2.fromOffset(53, 25)
+    currentRgb.Size = UDim2.new(1, -58, 0, 17)
+    local wheelCard = card(page, 220)
+    local wheelTitle = label(wheelCard, "HSV COLOR RING", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    wheelTitle.Size = UDim2.new(1, 0, 0, 15)
+    local wheel = create("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(0, 22),
+        Size = UDim2.fromOffset(164, 164),
+    }, wheelCard)
+    local ringSegments = {}
+    local ringRadius = 65
+    for index = 1, 48 do
+        local angle = ((index - 1) / 48) * math.pi * 2
+        local x = 82 + math.cos(angle) * ringRadius
+        local y = 82 + math.sin(angle) * ringRadius
+        local segment = create("Frame", {
+            BackgroundColor3 = Color3.fromHSV((index - 1) / 48, 0.95, 1),
+            BorderSizePixel = 0,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(x, y),
+            Size = UDim2.fromOffset(6, 18),
+            Rotation = (index - 1) * 7.5 + 90,
+        }, wheel)
+        corner(segment, 3)
+        ringSegments[index] = segment
+    end
+    local wheelCenter = create("Frame", {
+        BackgroundColor3 = COLORS.panel3,
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(82, 82),
+        Size = UDim2.fromOffset(86, 86),
+    }, wheel)
+    corner(wheelCenter, 50)
+    local centerLabel = label(wheelCenter, "N", 17, getAccent(), Enum.Font.GothamBold)
+    centerLabel.Size = UDim2.fromScale(1, 1)
+    centerLabel.TextXAlignment = Enum.TextXAlignment.Center
+    local controls = create("Frame", {
+        BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(177, 22),
+        Size = UDim2.new(1, -177, 0, 164),
+    }, wheelCard)
+    local function createChannel(title, y, initial, callback)
+        local titleObject = label(controls, title, 8, COLORS.muted, Enum.Font.GothamSemibold)
+        titleObject.Position = UDim2.fromOffset(0, y)
+        titleObject.Size = UDim2.new(1, 0, 0, 16)
+        local bar = create("Frame", {
+            BackgroundColor3 = COLORS.panel3,
+            BorderSizePixel = 0,
+            Position = UDim2.fromOffset(0, y + 22),
+            Size = UDim2.new(1, -4, 0, 8),
+        }, controls)
+        corner(bar, 5)
+        local fill = create("Frame", {
+            BackgroundColor3 = getAccent(),
+            BorderSizePixel = 0,
+            Size = UDim2.new(initial, 0, 1, 0),
+        }, bar)
+        corner(fill, 5)
+        local function setAt(x)
+            local ratio = math.clamp((x - bar.AbsolutePosition.X) / math.max(1, bar.AbsoluteSize.X), 0, 1)
+            fill.Size = UDim2.new(ratio, 0, 1, 0)
+            callback(ratio)
+        end
+        local active = false
+        track(bar.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                active = true
+                setAt(input.Position.X)
+            end
+        end))
+        track(UserInputService.InputChanged:Connect(function(input)
+            if active and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+                setAt(input.Position.X)
+            end
+        end))
+        track(UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                active = false
+            end
+        end))
+        return fill
+    end
+    local function commitColor()
+        local color = Color3.fromHSV(hue, saturation, brightness)
+        Config.accent = colorToArray(color)
+        updateTheme()
+        n3ApplyThemeToWorkspace()
+        swatch.BackgroundColor3 = color
+        centerLabel.TextColor3 = color
+        currentHex.Text = rgbToHex(color)
+        currentRgb.Text = "RGB " .. table.concat(colorToArray(color), ", ")
+        for _, segment in ipairs(ringSegments) do
+            segment.BackgroundTransparency = 0
+        end
+    end
+    local activeTouch = nil
+    local function setHueAndSaturation(position)
+        local center = wheel.AbsolutePosition + wheel.AbsoluteSize / 2
+        local delta = position - center
+        local distance = delta.Magnitude
+        if distance > 79 or distance < 7 then
+            return
+        end
+        hue = (math.atan2(delta.Y, delta.X) / (math.pi * 2)) % 1
+        saturation = math.clamp(distance / 79, 0.05, 1)
+        commitColor()
+    end
+    track(wheel.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            activeTouch = input
+            setHueAndSaturation(input.Position)
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if activeTouch and (input == activeTouch or input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            setHueAndSaturation(input.Position)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            activeTouch = nil
+        end
+    end))
+    createChannel("BRIGHTNESS", 0, brightness, function(value)
+        brightness = value
+        commitColor()
+    end)
+    createChannel("SATURATION", 48, saturation, function(value)
+        saturation = value
+        commitColor()
+    end)
+    createChannel("HUE", 96, hue, function(value)
+        hue = value
+        commitColor()
+    end)
+    local hexInput = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "#RRGGBB",
+        Text = rgbToHex(getAccent()),
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.Code,
+        Size = UDim2.new(1, 0, 0, 35),
+    }, page)
+    corner(hexInput, 8)
+    padding(hexInput, 10, 10, 0, 0)
+    addAction(page, "Apply HEX", "Aplica el color indicado en el campo.", "Apply", function()
+        local chosen = hexToColor(hexInput.Text)
+        if not chosen then
+            notify("Appearance", "Código HEX inválido.")
+            return
+        end
+        hue, saturation, brightness = chosen:ToHSV()
+        commitColor()
+    end)
+    addSlider(page, "UI transparency", 0, 0.55, Config.themeTransparency or 0, function(value)
+        Config.themeTransparency = value
+        Main.BackgroundTransparency = value
+        Content.BackgroundTransparency = value
+        Sidebar.BackgroundTransparency = value
+        n3ApplyThemeToWorkspace()
+    end, "")
+    addSlider(page, "Window scale", 0.65, 1.1, Config.windowScale or 1, function(value)
+        Config.windowScale = value
+        Scale.Scale = math.clamp(NEXUS3.deviceScale * value, 0.45, 1.1)
+    end, "x")
+    local presetsCard = card(page, 120)
+    local presetsTitle = label(presetsCard, "INTERFACE PRESETS", 8, COLORS.muted, Enum.Font.GothamSemibold)
+    presetsTitle.Size = UDim2.new(1, 0, 0, 15)
+    local presetSpecs = {
+        {name = "Compact", size = UDim2.fromOffset(520, 350), scale = 0.9},
+        {name = "Standard", size = UDim2.fromOffset(570, 390), scale = 1},
+        {name = "Wide", size = UDim2.fromOffset(630, 430), scale = 0.95},
+    }
+    for index, preset in ipairs(presetSpecs) do
+        local presetButton = create("TextButton", {
+            AutoButtonColor = false,
+            BackgroundColor3 = COLORS.panel3,
+            BorderSizePixel = 0,
+            Position = UDim2.new((index - 1) / 3, (index - 1) * 2, 0, 32),
+            Size = UDim2.new(1 / 3, -6, 0, 35),
+            Text = preset.name,
+            TextColor3 = COLORS.text,
+            TextSize = 9,
+            Font = Enum.Font.GothamMedium,
+        }, presetsCard)
+        corner(presetButton, 7)
+        track(presetButton.MouseButton1Click:Connect(function()
+            Main.Size = preset.size
+            Scale.Scale = preset.scale
+            Config.windowScale = preset.scale
+            notify("Appearance", preset.name .. " preset applied.")
+        end))
+    end
+    addAction(page, "Export theme", "Copia el tema actual en JSON.", "Export", function()
+        local data = n3Encode({
+            product = APP_NAME,
+            type = "theme",
+            accent = Config.accent,
+            transparency = Config.themeTransparency,
+            scale = Config.windowScale,
+            exportedAt = n3Timestamp(),
+        })
+        if data and type(setclipboard) == "function" then
+            pcall(setclipboard, data)
+            notify("Appearance", "Theme JSON copied.")
+        else
+            notify("Appearance", "Clipboard not available.")
+        end
+    end)
+    local themeImport = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        MultiLine = true,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        PlaceholderText = "Pega aquí un tema JSON...",
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 8,
+        Font = Enum.Font.Code,
+        Size = UDim2.new(1, 0, 0, 60),
+    }, page)
+    corner(themeImport, 8)
+    padding(themeImport, 9, 9, 7, 7)
+    addAction(page, "Import theme JSON", "Valida un tema exportado previamente.", "Import", function()
+        local data, err = n3SafeDecode(themeImport.Text)
+        if not data or data.product ~= APP_NAME or data.type ~= "theme" then
+            notify("Appearance", n3Text(err or "El JSON no es un tema NEXUS."), 3)
+            return
+        end
+        local newColor = arrayToColor(data.accent)
+        hue, saturation, brightness = newColor:ToHSV()
+        Config.themeTransparency = n3Clamp(data.transparency, 0, 0.55, Config.themeTransparency or 0)
+        Config.windowScale = n3Clamp(data.scale, 0.65, 1.1, Config.windowScale or 1)
+        commitColor()
+        Main.BackgroundTransparency = Config.themeTransparency
+        Content.BackgroundTransparency = Config.themeTransparency
+        Sidebar.BackgroundTransparency = Config.themeTransparency
+        Scale.Scale = math.clamp(NEXUS3.deviceScale * Config.windowScale, 0.45, 1.1)
+        n3ApplyThemeToWorkspace()
+        notify("Appearance", n3L("themeApplied"), 3)
+    end)
+    addAction(page, "Save appearance", "Guarda el tema en el perfil actual.", "Save", function()
+        local ok, err = saveConfig()
+        notify("Appearance", ok and "Appearance saved." or n3Text(err), 3)
+    end)
+    commitColor()
+    return page
+end
+
+local function n3BuildLanguagePage()
+    local page = n3CreatePage("Language", "language", "Selecciona el idioma de las nuevas herramientas de NEXUS.")
+    addAction(page, "Español", "Interfaz y textos añadidos en español.", "Seleccionar", function()
+        n3SetLanguage("es")
+        notify("Language", n3L("languageChanged"))
+    end)
+    addAction(page, "English", "Additional interface text in English.", "Select", function()
+        n3SetLanguage("en")
+        notify("Language", n3L("languageChanged"))
+    end)
+    local current = card(page, 57)
+    local currentLabel = label(current, "CURRENT LANGUAGE  " .. string.upper(NEXUS3.currentLanguage), 10, COLORS.text, Enum.Font.GothamSemibold)
+    currentLabel.Size = UDim2.new(1, 0, 1, 0)
+    return page
+end
+
+local function n3BuildConsolePage()
+    local page = n3CreatePage("Developer Console", "console", "Inspecciona eventos, errores y cambios de estado locales.")
+    local search = create("TextBox", {
+        BackgroundColor3 = COLORS.panel2,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        PlaceholderText = "Filtrar registros...",
+        Text = "",
+        TextColor3 = COLORS.text,
+        PlaceholderColor3 = COLORS.muted,
+        TextSize = 10,
+        Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 35),
+    }, page)
+    corner(search, 8)
+    padding(search, 10, 10, 0, 0)
+    local logScroll, logLayout = n3CreateScroll(page, 240)
+    local function refresh()
+        n3ClearGuiList(logScroll, true)
+        local query = normalizeSearch(search.Text)
+        local shown = 0
+        for index = #NEXUS2.logs, 1, -1 do
+            local item = NEXUS2.logs[index]
+            local rowText = item.time .. " " .. item.level .. " " .. item.title .. " " .. item.message
+            if query == "" or containsText(normalizeSearch(rowText), query) then
+                shown += 1
+                local row = create("Frame", {
+                    BackgroundColor3 = COLORS.panel2,
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(1, -4, 0, 50),
+                }, logScroll)
+                corner(row, 7)
+                local head = label(row, item.time .. "  ·  " .. item.level .. "  ·  " .. item.title, 8, item.level == "ERROR" and COLORS.danger or COLORS.muted, Enum.Font.GothamSemibold)
+                head.Position = UDim2.fromOffset(8, 5)
+                head.Size = UDim2.new(1, -16, 0, 15)
+                local body = label(row, item.message, 8, COLORS.text)
+                body.Position = UDim2.fromOffset(8, 23)
+                body.Size = UDim2.new(1, -16, 0, 20)
+                body.TextWrapped = true
+            end
+        end
+        if shown == 0 then
+            local empty = label(logScroll, "No matching log entries.", 8, COLORS.muted)
+            empty.Size = UDim2.new(1, 0, 0, 25)
+        end
+    end
+    track(search:GetPropertyChangedSignal("Text"):Connect(refresh))
+    addAction(page, "Export console", "Copia los registros disponibles.", "Export", function()
+        local lines = {}
+        for _, item in ipairs(NEXUS2.logs) do
+            table.insert(lines, string.format("[%s] %s | %s | %s", item.time, item.level, item.title, item.message))
+        end
+        if type(setclipboard) == "function" then
+            pcall(setclipboard, table.concat(lines, "\n"))
+            notify("Developer Console", "Logs copied.")
+        else
+            notify("Developer Console", "Clipboard unavailable.")
+        end
+    end)
+    addAction(page, "Clear console", "Limpia el registro de esta ejecución.", "Clear", function()
+        table.clear(NEXUS2.logs)
+        refresh()
+    end)
+    refresh()
+    NEXUS3.refreshConsole = refresh
+    return page
+end
+
+local function n3RegisterCommands()
+    registerCommand("Open Workspace", "Interface", "Abre el espacio de ventanas independientes.", function()
+        selectTab("Workspace")
+    end, {"workspace", "windows", "paneles"})
+    registerCommand("Open Performance Monitor", "Diagnostics", "Muestra métricas locales de rendimiento.", function()
+        selectTab("Performance Monitor")
+    end, {"fps", "ping", "memory", "rendimiento"})
+    registerCommand("Open Notification Center", "System", "Muestra alertas guardadas en esta sesión.", function()
+        selectTab("Notification Center")
+    end, {"alerts", "notifications", "avisos"})
+    registerCommand("Open Recovery Center", "System", "Abre copias de seguridad y restauración.", function()
+        selectTab("Recovery Center")
+    end, {"backup", "restore", "recovery"})
+    registerCommand("Open Session Manager", "Session", "Abre el historial local de sesiones.", function()
+        selectTab("Session Manager")
+    end, {"history", "session", "historial"})
+    registerCommand("Open Appearance Studio", "Themes", "Abre el editor de apariencia avanzado.", function()
+        selectTab("Appearance Studio")
+    end, {"theme", "color", "scale", "transparency"})
+    registerCommand("Open Developer Console", "Diagnostics", "Abre los registros de NEXUS.", function()
+        selectTab("Developer Console")
+    end, {"logs", "console", "errors"})
+    registerCommand("Save Workspace Layout", "Workspace", "Guarda las ventanas abiertas.", function()
+        n3SaveWorkspaceLayout()
+        notify("Workspace", n3L("layoutSaved"))
+    end, {"save", "layout", "workspace"})
+    registerCommand("Toggle Safe Mode", "System", "Activa o desactiva el modo seguro local.", function()
+        n3SetSafeMode(not NEXUS3.safeMode)
+    end, {"safe", "recovery", "mode"})
+    registerCommand("Save Place Profile", "Profiles", "Guarda ajustes asociados a esta experiencia.", function()
+        local ok, err = n3SavePlaceProfile()
+        notify("Profiles", ok and "Place profile saved." or n3Text(err))
+    end, {"place", "game", "profile"})
+    registerCommand("Create Config Backup", "Recovery", "Crea una copia independiente de ajustes.", function()
+        local ok, result = n3BackupCurrentConfig()
+        notify("Recovery", ok and "Backup created: " .. result or n3Text(result))
+    end, {"backup", "settings", "copy"})
+    registerCommand("Open Quick Notes Window", "Workspace", "Abre el bloc de notas flotante.", function()
+        n3OpenWorkspaceWindow("Notes")
+    end, {"notes", "memo", "text"})
+    registerCommand("Open Session Window", "Workspace", "Abre el resumen de sesión flotante.", function()
+        n3OpenWorkspaceWindow("Session")
+    end, {"player", "session", "info"})
+    registerCommand("Open Quick Settings Window", "Workspace", "Abre los ajustes rápidos.", function()
+        n3OpenWorkspaceWindow("Quick Settings")
+    end, {"quick", "settings", "toggle"})
+    registerCommand("Open Command Palette", "Workspace", "Abre el buscador flotante de comandos.", function()
+        n3OpenWorkspaceWindow("Command Palette")
+    end, {"command", "palette", "search"})
+end
+
+local function n3BuildQuickDock()
+    local dock = create("Frame", {
+        Name = "NEXUS3_QuickDock",
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -12, 1, -150),
+        Size = UDim2.fromOffset(46, 196),
+        BackgroundColor3 = COLORS.panel,
+        BackgroundTransparency = 0.08,
+        BorderSizePixel = 0,
+        Visible = UserInputService.TouchEnabled,
+        ZIndex = 65,
+    }, ScreenGui)
+    corner(dock, 13)
+    local dockLayout = create("UIListLayout", {
+        Padding = UDim.new(0, 6),
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, dock)
+    padding(dock, 5, 5, 6, 6)
+    local actions = {
+        {text = "N", tip = "NEXUS", callback = function()
+            Main.Visible = not Main.Visible
+            RestoreButton.Visible = not Main.Visible
+        end},
+        {text = "⌕", tip = "Command Palette", callback = function()
+            n3OpenWorkspaceWindow("Command Palette")
+        end},
+        {text = "◷", tip = "Performance", callback = function()
+            n3OpenWorkspaceWindow("Performance")
+        end},
+        {text = "▦", tip = "Workspace", callback = function()
+            selectTab("Workspace")
+            Main.Visible = true
+            RestoreButton.Visible = false
+        end},
+    }
+    for _, action in ipairs(actions) do
+        local quick = create("TextButton", {
+            AutoButtonColor = false,
+            BackgroundColor3 = COLORS.panel3,
+            BorderSizePixel = 0,
+            Size = UDim2.fromOffset(34, 34),
+            Text = action.text,
+            TextColor3 = getAccent(),
+            TextSize = 14,
+            Font = Enum.Font.GothamBold,
+            ZIndex = 66,
+        }, dock)
+        corner(quick, 9)
+        track(quick.MouseButton1Click:Connect(action.callback))
+    end
+    local dragging = false
+    local origin
+    local original
+    track(dock.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            origin = input.Position
+            original = dock.Position
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - origin
+            dock.Position = UDim2.new(original.X.Scale, original.X.Offset + delta.X, original.Y.Scale, original.Y.Offset + delta.Y)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end))
+    NEXUS3.quickDock = dock
+    return dock
+end
+
+n3ApplyThemeToWorkspace = function()
+    local color = getAccent()
+    for _, window in pairs(NEXUS3.workspaceWindows) do
+        if window.root and window.root.Parent then
+            window.root.BackgroundTransparency = Config.themeTransparency or 0
+        end
+    end
+    for _, window in pairs(NEXUS3.workspaceWindows) do
+        if window.root and window.root.Parent then
+            for _, child in ipairs(window.root:GetDescendants()) do
+                if child:IsA("TextButton") and child.BackgroundColor3 == COLORS.panel3 then
+                    child.TextColor3 = color
+                end
+            end
+        end
+    end
+    if NEXUS3.quickDock then
+        for _, child in ipairs(NEXUS3.quickDock:GetChildren()) do
+            if child:IsA("TextButton") then
+                child.TextColor3 = color
+            end
+        end
+    end
+end
+
+local function n3BuildAllPages()
+    local dashboard = n3BuildDashboardPage()
+    local command = n3BuildCommandCenter()
+    local notifications = n3BuildNotificationPage()
+    local performance = n3BuildPerformancePage()
+    local workspacePage = n3BuildWorkspacePage()
+    local sessions = n3BuildSessionPage()
+    local recovery = n3BuildRecoveryPage()
+    local appearance = n3BuildAppearancePage()
+    local language = n3BuildLanguagePage()
+    local console = n3BuildConsolePage()
+    attachPageNavigation("Dashboard", "⌂", dashboard)
+    attachPageNavigation("Command Center", "⌕", command)
+    attachPageNavigation("Notification Center", "●", notifications)
+    attachPageNavigation("Performance Monitor", "◷", performance)
+    attachPageNavigation("Workspace", "▦", workspacePage)
+    attachPageNavigation("Session Manager", "◴", sessions)
+    attachPageNavigation("Recovery Center", "↺", recovery)
+    attachPageNavigation("Appearance Studio", "◉", appearance)
+    attachPageNavigation("Language", "文", language)
+    attachPageNavigation("Developer Console", "≡", console)
+    NEXUS3.pages = {
+        dashboard = dashboard,
+        command = command,
+        notifications = notifications,
+        performance = performance,
+        workspace = workspacePage,
+        sessions = sessions,
+        recovery = recovery,
+        appearance = appearance,
+        language = language,
+        console = console,
+    }
+end
+
+local function n3ConfigureNavigation()
+    if Sidebar:IsA("ScrollingFrame") then
+        track(SideLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+            Sidebar.CanvasSize = UDim2.fromOffset(0, SideLayout.AbsoluteContentSize.Y + 22)
+        end))
+        Sidebar.CanvasSize = UDim2.fromOffset(0, SideLayout.AbsoluteContentSize.Y + 22)
+        Sidebar.ScrollBarThickness = 2
+        Sidebar.ScrollBarImageColor3 = getAccent()
+    end
+    if Config.selectedTab and Pages[Config.selectedTab] then
+        selectTab(Config.selectedTab)
+    end
+end
+
+local function n3PatchNavigationAliases()
+    local originalSelect = selectTab
+    local pageAliases = {
+        ["Dashboard"] = "NEXUS Dashboard",
+        ["Swatches"] = "Swatch Gallery",
+        ["Theme Studio"] = "Themes",
+    }
+    selectTab = function(name)
+        if pageAliases[name] then name = pageAliases[name] end
+        if name == "NEXUS Dashboard" then name = "Dashboard" end
+        if name == "Performance" then name = "Performance Monitor" end
+        if name == "Notifications" then name = "Notification Center" end
+        if name == "Workspace Manager" then name = "Workspace" end
+        if name == "Appearance" then name = "Appearance Studio" end
+        if name == "Recovery" then name = "Recovery Center" end
+        if name == "Sessions" then name = "Session Manager" end
+        if Pages[name] then
+            originalSelect(name)
+            Config.selectedTab = name
+            return true
+        end
+        for tabName, buttonObject in pairs(TabButtons) do
+            if tabName == name then
+                for _, page in pairs(Pages) do
+                    page.Visible = false
+                end
+                for currentName, tabObject in pairs(TabButtons) do
+                    tabObject.BackgroundColor3 = currentName == name and COLORS.panel3 or COLORS.panel
+                    tabObject.TextColor3 = currentName == name and COLORS.text or COLORS.muted
+                end
+                Runtime.activeTab = name
+                Config.selectedTab = name
+                return true
+            end
+        end
+        return false
+    end
+end
+
+local function n3PatchTabButtons()
+    for tabName, tabObject in pairs(TabButtons) do
+        if tabObject and tabObject.Parent then
+            tabObject.TextTruncate = Enum.TextTruncate.AtEnd
+            tabObject.TextSize = 9
+        end
+    end
+end
+
+local function n3AddQuickAccessCommands()
+    registerCommand("Open Dashboard", "Navigation", "Regresa al panel principal de NEXUS.", function()
+        selectTab("Dashboard")
+    end, {"home", "dashboard", "inicio"})
+    registerCommand("Open Theme Swatches", "Themes", "Abre la galería de tonos disponibles.", function()
+        selectTab("Swatches")
+    end, {"swatches", "palette", "colors"})
+    registerCommand("Open Existing Diagnostics", "System", "Muestra los chequeos de entorno de NEXUS.", function()
+        selectTab("Diagnostics")
+    end, {"diagnostics", "api", "checks"})
+    registerCommand("Open Existing Modules", "Modules", "Abre el registro de módulos de NEXUS.", function()
+        selectTab("Modules")
+    end, {"modules", "registry", "features"})
+    registerCommand("Toggle Main Window", "Interface", "Oculta o muestra la ventana principal.", function()
+        Main.Visible = not Main.Visible
+        RestoreButton.Visible = not Main.Visible
+    end, {"hide", "show", "toggle", "main"})
+    registerCommand("Center Main Window", "Interface", "Coloca la ventana principal en el centro.", function()
+        Main.Position = UDim2.fromScale(0.5, 0.5)
+    end, {"center", "recenter", "position"})
+end
+
+local n3OriginalApplyConfigSnapshot = applyConfigSnapshot
+applyConfigSnapshot = function(snapshot)
+    local ok, result = n3OriginalApplyConfigSnapshot(snapshot)
+    if ok then
+        Config.themeTransparency = n3Clamp(Config.themeTransparency, 0, 0.55, 0)
+        Config.windowScale = n3Clamp(Config.windowScale, 0.65, 1.1, 1)
+        Main.BackgroundTransparency = Config.themeTransparency
+        Content.BackgroundTransparency = Config.themeTransparency
+        Sidebar.BackgroundTransparency = Config.themeTransparency
+        Scale.Scale = math.clamp(NEXUS3.deviceScale * Config.windowScale, 0.45, 1.1)
+        n3ApplyThemeToWorkspace()
+    end
+    return ok, result
+end
+
+local function n3UpdateResponsiveScale()
+    local camera = workspace.CurrentCamera
+    if not camera then
+        return
+    end
+    local viewport = camera.ViewportSize
+    if viewport.X < 650 or viewport.Y < 500 then
+        NEXUS3.deviceScale = math.clamp(math.min(viewport.X / 620, viewport.Y / 470), 0.48, 0.92)
+    else
+        NEXUS3.deviceScale = 1
+    end
+    Scale.Scale = math.clamp(NEXUS3.deviceScale * (Config.windowScale or 1), 0.45, 1.1)
+end
+
+local function n3Initialize()
+    Config.language = Config.language or "es"
+    Config.favorites = type(Config.favorites) == "table" and Config.favorites or {}
+    n3LoadFavorites()
+    Config.workspaceLayouts = type(Config.workspaceLayouts) == "table" and Config.workspaceLayouts or {}
+    Config.workspaceNotes = n3Text(Config.workspaceNotes, "")
+    Config.themeTransparency = n3Clamp(Config.themeTransparency, 0, 0.55, 0)
+    Config.windowScale = n3Clamp(Config.windowScale, 0.65, 1.1, 1)
+    Config.safeMode = Config.safeMode == true
+    Config.language = Config.language == "en" and "en" or "es"
+    NEXUS3.currentLanguage = Config.language
+    n3LoadSafeModeFlag()
+    n3BeginSession()
+    n3CreateWorkspaceWindows()
+    n3BuildAllPages()
+    n3RegisterCommands()
+    n3AddQuickAccessCommands()
+    if NEXUS3.refreshCommands then
+        NEXUS3.refreshCommands()
+    end
+    n3BuildQuickDock()
+    n3ConfigureNavigation()
+    n3PatchNavigationAliases()
+    n3PatchTabButtons()
+    n3ApplyThemeToWorkspace()
+    n3UpdateResponsiveScale()
+    if workspace.CurrentCamera then
+        track(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(n3UpdateResponsiveScale))
+    end
+    track(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+        task.defer(n3UpdateResponsiveScale)
+    end))
+    Scale.Scale = math.clamp(NEXUS3.deviceScale * Config.windowScale, 0.45, 1.1)
+    Main.BackgroundTransparency = Config.themeTransparency
+    Content.BackgroundTransparency = Config.themeTransparency
+    Sidebar.BackgroundTransparency = Config.themeTransparency
+    n3PushLog("INFO", "NEXUS 3.0", "Workspace, performance and recovery systems ready.")
+    notify("NEXUS 3.0", "Workspace and advanced systems initialized.", 3)
+end
+
+n3Initialize()
+
+-- Persist session state on GUI destruction. This connection is deliberately
+-- not placed in the shared connection registry because the close control
+-- disconnects that registry immediately before destroying ScreenGui.
+ScreenGui.Destroying:Connect(function()
+    n3CloseSession()
+    if Runtime.alive then
+        Runtime.alive = false
+        Runtime.antiIdle = false
+        disconnectAll()
+    end
+end)
+
+track(RunService.Heartbeat:Connect(function()
+    if not Runtime.alive then
+        return
+    end
+    n3AppendSample()
+    local now = os.clock()
+    if now - NEXUS3.lastPersist >= NEXUS3.sessionPersistInterval then
+        NEXUS3.lastPersist = now
+        n3UpdateActiveSession(nil)
+    end
+    if NEXUS3.refreshPerformance and now - (NEXUS3.lastUiRefresh or 0) >= 1 then
+        NEXUS3.lastUiRefresh = now
+        n3SafeCall("PerformanceRefresh", NEXUS3.refreshPerformance)
+    end
+    if NEXUS3.refreshDashboard and now - (NEXUS3.lastDashboardRefresh or 0) >= 1.5 then
+        NEXUS3.lastDashboardRefresh = now
+        n3SafeCall("DashboardRefresh", NEXUS3.refreshDashboard)
+    end
+    if NEXUS3.windowPerformanceRefresh and now - (NEXUS3.lastWidgetRefresh or 0) >= 1 then
+        NEXUS3.lastWidgetRefresh = now
+        n3SafeCall("PerformanceWidgetRefresh", NEXUS3.windowPerformanceRefresh)
+    end
+    if NEXUS3.refreshSessionClock and now - (NEXUS3.lastSessionClock or 0) >= 2 then
+        NEXUS3.lastSessionClock = now
+        n3SafeCall("SessionClockRefresh", NEXUS3.refreshSessionClock)
+    end
+    if NEXUS3.refreshWindowNotifications and now - (NEXUS3.lastNotificationWidgetRefresh or 0) >= 2 then
+        NEXUS3.lastNotificationWidgetRefresh = now
+        local notificationWindow = NEXUS3.workspaceWindows.Notifications
+        if notificationWindow and notificationWindow.root.Visible then
+            n3SafeCall("NotificationWidgetRefresh", NEXUS3.refreshWindowNotifications)
+        end
+    end
+    if NEXUS3.refreshConsole and now - (NEXUS3.lastConsoleRefresh or 0) >= 2 then
+        NEXUS3.lastConsoleRefresh = now
+        local consolePage = NEXUS3.pages and NEXUS3.pages.console
+        if consolePage and consolePage.Visible then
+            n3SafeCall("ConsoleRefresh", NEXUS3.refreshConsole)
+        end
+    end
+end))
+
+-- Add new settings to the original persistence flow. Backups are created
+-- only when an existing settings file can be read, preventing empty backups.
+local n3OriginalSaveConfig = saveConfig
+saveConfig = function()
+    if type(isfile) == "function" and type(readfile) == "function" then
+        local exists = false
+        pcall(function()
+            exists = isfile(CONFIG_FILE)
+        end)
+        if exists then
+            local previous = n3SafeRead(CONFIG_FILE)
+            if previous and #previous <= 250000 then
+                n3EnsureDirectory("NEXUS")
+                n3EnsureDirectory(n3BackupFolder())
+                n3SafeWrite(n3BackupFolder() .. "/pre_save_" .. tostring(os.time()) .. "_" .. string.sub(HttpService:GenerateGUID(false), 1, 8) .. ".json", previous)
+            end
+        end
+    end
+    local ok = n3OriginalSaveConfig()
+    if ok then
+        n3SavePlaceProfile()
+    end
+    return ok
+end
+
+-- Keep the NEXUS floating shortcut available after restoring the main panel.
+if NEXUS2.floatingButton then
+    track(NEXUS2.floatingButton.MouseButton1Click:Connect(function()
+        Main.Visible = true
+        RestoreButton.Visible = false
+        Runtime.minimized = false
+    end))
+end
+
+-- A safe, explicit API for other local NEXUS modules. It only exposes UI,
+-- settings, diagnostics and persistence helpers - never remote exploit calls.
+NEXUS3.api = {
+    Version = NEXUS3.version,
+    GetStats = n3CurrentStats,
+    GetSamples = function() return n3Copy(NEXUS3.samples) end,
+    PushNotification = n3PushNotification,
+    GetUnreadNotifications = n3UnreadNotifications,
+    ClearNotifications = n3ClearNotifications,
+    IsFavorite = n3IsFavorite,
+    ToggleFavorite = n3ToggleFavorite,
+    PersistFavorites = n3PersistFavorites,
+    RunCommand = n3RunCommand,
+    SaveWorkspace = n3SaveWorkspaceLayout,
+    RestoreWorkspace = n3RestoreWorkspaceLayout,
+    ResetWorkspace = n3ResetWorkspaceLayout,
+    ApplyWorkspacePreset = n3ApplyWorkspacePreset,
+    OpenWorkspaceWindow = n3OpenWorkspaceWindow,
+    SavePlaceProfile = n3SavePlaceProfile,
+    LoadPlaceProfile = n3LoadPlaceProfile,
+    CreateBackup = n3BackupCurrentConfig,
+    ListBackups = n3ListBackups,
+    RestoreBackup = n3RestoreBackup,
+    ExportSettings = n3ExportCurrentSettings,
+    ImportSettings = n3ImportSettings,
+    SetSafeMode = n3SetSafeMode,
+    SetLanguage = n3SetLanguage,
+    GetSessionHistory = function() return n3Copy(NEXUS3.sessions) end,
+    FormatDuration = n3FormatDuration,
+}
+
+if type(_G) == "table" then
+_G.NEXUS_ControlSuite = {
+    Version = NEXUS3.version,
+    API = NEXUS3.api,
+    Shutdown = function()
+        if Runtime.alive then
+            Runtime.alive = false
+            Runtime.antiIdle = false
+            n3CloseSession()
+            if workspace.CurrentCamera then
+                workspace.CurrentCamera.FieldOfView = Runtime.originalFov
+            end
+            disconnectAll()
+            if ScreenGui and ScreenGui.Parent then
+                ScreenGui:Destroy()
+            end
+        end
+    end,
+}
+end
+
+n3PushLog("INFO", "Startup", "NEXUS Control Suite 3.0 ready.")
+
