@@ -1,886 +1,1967 @@
---[[
-	▄▀█ █▀▀ ▀█▀ █░█ █▀▀ █▀█
-	█▀█ ██▄ ░█░ █▀█ ██▄ █▀▄
-	AETHER HUB  ·  v1.0  ·  Delta / Luau
-	Estilo: neón oscuro, acento dinámico, re-tematizable en caliente
-]]
+--====================================================================
+--  AETHER HUB // ROBLOX LUAU SCRIPT (DELTA EXECUTOR)
+--  Interfaz sobria, simétrica, sin bordes llamativos ni UIStroke
+--  Persistencia local: AetherHub_Config.json
+--====================================================================
 
-if getgenv().AetherHubUnload then pcall(getgenv().AetherHubUnload) end
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
 
-local Players       = game:GetService("Players")
-local UIS           = game:GetService("UserInputService")
-local Tween         = game:GetService("TweenService")
-local RunService    = game:GetService("RunService")
-local Lighting      = game:GetService("Lighting")
-local VirtualUser   = game:GetService("VirtualUser")
-local HttpService   = game:GetService("HttpService")
-local Teleport      = game:GetService("TeleportService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
 
-local LP            = Players.LocalPlayer
-local CONFIG_PATH   = "AetherHub/config.json"
-local Conns         = {}
-local ThemeTargets  = {}
-local AlphaTargets  = {}
-local Setters       = {}
-local HIGHLIGHTS    = {}
+local CONFIG_FILE = "AetherHub_Config.json"
 
-local Theme = {
-	accent      = Color3.fromRGB(150, 100, 255),
-	bg          = Color3.fromRGB(12, 12, 16),
-	panel       = Color3.fromRGB(19, 19, 25),
-	panel2      = Color3.fromRGB(26, 26, 34),
-	stroke      = Color3.fromRGB(44, 44, 58),
-	text        = Color3.fromRGB(238, 238, 246),
-	dim         = Color3.fromRGB(138, 138, 160),
-	danger      = Color3.fromRGB(255, 88, 88),
-	transparency = 0.04,
+--====================================================================
+--  CONFIGURACIÓN POR DEFECTO Y PERSISTENCIA
+--====================================================================
+local DefaultConfig = {
+	WalkSpeedEnabled = false,
+	WalkSpeedValue = 16,
+	JumpPowerEnabled = false,
+	JumpPowerValue = 50,
+	NoclipEnabled = false,
+	InfiniteJumpEnabled = false,
+
+	AccentColor = { R = 78, G = 124, B = 214 },
+	PanelColor = { R = 22, G = 24, B = 29 },
+
+	SortAscending = true,
+	Waypoints = {}
 }
 
-local State = {
-	fly = false, flySpeed = 60, speed = 16, jump = 50,
-	infJump = false, noclip = false, antiAfk = false,
-	fullbright = false, esp = false, fov = 70,
-	accent = "#9664FF", transparency = 0.04,
-}
-
-local function cn(sig, fn)
-	local c = sig:Connect(fn); Conns[#Conns + 1] = c; return c
-end
-
-local function new(class, props, parent)
-	local o = Instance.new(class)
-	for k, v in pairs(props or {}) do if k ~= "Parent" then o[k] = v end end
-	if parent then o.Parent = parent end
-	return o
-end
-
-local function theme(obj, prop, key)
-	ThemeTargets[#ThemeTargets + 1] = { obj = obj, prop = prop, key = key }
-	obj[prop] = Theme[key]
-end
-
-local function alpha(obj, prop, base)
-	AlphaTargets[#AlphaTargets + 1] = { obj = obj, prop = prop, base = base }
-	obj[prop] = math.clamp(base + Theme.transparency * (1 - base), 0, 1)
-end
-
-local function ApplyTheme()
-	for _, t in ipairs(ThemeTargets) do pcall(function() t.obj[t.prop] = Theme[t.key] end) end
-	for _, a in ipairs(AlphaTargets) do
-		pcall(function() a.obj[a.prop] = math.clamp(a.base + Theme.transparency * (1 - a.base), 0, 1) end)
-	end
-	for _, h in pairs(HIGHLIGHTS) do pcall(function() h.FillColor = Theme.accent end) end
-end
-
-local function corner(obj, r) return new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, obj) end
-local function stroke(obj, key, th)
-	local s = new("UIStroke", { Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, obj)
-	theme(s, "Color", key or "stroke"); return s
-end
-
----------------------------------------------------------------------
--- GUI raíz
----------------------------------------------------------------------
-local Gui = new("ScreenGui", {
-	Name = "AetherHub", ResetOnSpawn = false, IgnoreGuiInset = true,
-	ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999,
-})
-local okGui = pcall(function()
-	Gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
-end)
-if not okGui then Gui.Parent = LP:WaitForChild("PlayerGui") end
-
----------------------------------------------------------------------
--- Notificaciones
----------------------------------------------------------------------
-local NotifHolder = new("Frame", {
-	Size = UDim2.new(0, 250, 0, 400), Position = UDim2.new(1, -266, 1, -420),
-	BackgroundTransparency = 1, ZIndex = 500,
-}, Gui)
-new("UIListLayout", { Padding = UDim.new(0, 8), VerticalAlignment = Enum.VerticalAlignment.Bottom, SortOrder = Enum.SortOrder.LayoutOrder }, NotifHolder)
-
-local function notify(title, body)
-	local card = new("Frame", { Size = UDim2.new(1, 0, 0, 56), BackgroundTransparency = 1 }, NotifHolder)
-	corner(card, 10)
-	local bg = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 0.06 }, card)
-	corner(bg, 10); alpha(bg, "BackgroundTransparency", 0.06); stroke(bg, "stroke")
-	local bar = new("Frame", { Size = UDim2.new(0, 3, 0.7, 0), Position = UDim2.new(0, 8, 0.15, 0) }, card)
-	corner(bar, 2); theme(bar, "BackgroundColor3", "accent")
-	local t = new("TextLabel", {
-		Size = UDim2.new(1, -24, 0, 18), Position = UDim2.new(0, 18, 0, 8),
-		BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 12,
-		TextXAlignment = Enum.TextXAlignment.Left, Text = title,
-	}, card)
-	theme(t, "TextColor", "accent")
-	local b = new("TextLabel", {
-		Size = UDim2.new(1, -24, 0, 22), Position = UDim2.new(0, 18, 0, 26),
-		BackgroundTransparency = 1, Font = Enum.Font.Gotham, TextSize = 11,
-		TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, Text = body,
-	}, card)
-	theme(b, "TextColor", "dim")
-	card.Position = UDim2.new(1, 40, 0, 0)
-	Tween:Create(card, TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = UDim2.new(0, 0, 0, 0) }):Play()
-	task.delay(4, function()
-		Tween:Create(card, TweenInfo.new(0.25), { Position = UDim2.new(1, 40, 0, 0) }):Play()
-		task.wait(0.3); card:Destroy()
-	end)
-end
-
----------------------------------------------------------------------
--- Factores de UI
----------------------------------------------------------------------
-local function makeToggle(parent, default, callback)
-	local state = default
-	local row = new("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1 }, parent)
-	local pill = new("Frame", { Size = UDim2.new(0, 44, 0, 22), Position = UDim2.new(1, -48, 0.5, -11) }, row)
-	corner(pill, 11); stroke(pill, "stroke", 1)
-	local knob = new("Frame", { Size = UDim2.new(0, 18, 0, 18), Position = UDim2.new(0, 2, 0.5, -9) }, pill)
-	corner(knob, 9); knob.BackgroundColor3 = Color3.fromRGB(235, 235, 240)
-
-	local function render(anim)
-		local goal = state and UDim2.new(0, 22, 0, 2) or UDim2.new(0, 22, 0, 2)
-		local target = state and UDim2.new(0, 22, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
-		local col = state and Theme.accent or Theme.panel2
-		if anim then
-			Tween:Create(knob, TweenInfo.new(0.18, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Position = target }):Play()
-			Tween:Create(pill, TweenInfo.new(0.18), { BackgroundColor3 = col }):Play()
-		else
-			knob.Position = target; pill.BackgroundColor3 = col
-		end
-	end
-
-	pill.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			state = not state; render(true); callback(state)
-		end
-	end)
-	render(false)
-	return { set = function(v) state = v; render(true); callback(v) end, get = function() return state end }
-end
-
-local function makeSlider(parent, min, max, default, suffix, callback)
-	local val = default
-	local row = new("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1 }, parent)
-	local label = new("TextLabel", {
-		Size = UDim2.new(1, -56, 0, 16), BackgroundTransparency = 1,
-		Font = Enum.Font.GothamMedium, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
-		Text = "",
-	}, row)
-	theme(label, "TextColor", "dim")
-	local read = new("TextLabel", {
-		Size = UDim2.new(0, 50, 0, 16), Position = UDim2.new(1, -50, 0, 0), BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Right,
-	}, row)
-	theme(read, "TextColor", "accent")
-
-	local track = new("Frame", { Size = UDim2.new(1, 0, 0, 5), Position = UDim2.new(0, 0, 0, 26) }, row)
-	corner(track, 3); alpha(track, "BackgroundTransparency", 0.5)
-	local fill = new("Frame", { Size = UDim2.new(0, 0, 1, 0) }, track)
-	corner(fill, 3); theme(fill, "BackgroundColor3", "accent")
-	local hit = new("Frame", { Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 0.5, -9), BackgroundTransparency = 1 }, row)
-
-	local function render()
-		local p = (val - min) / (max - min)
-		fill.Size = UDim2.new(p, 0, 1, 0)
-		read.Text = tostring(math.floor(val * 10) / 10) .. (suffix or "")
-	end
-
-	local dragging = false
-	local function apply(input)
-		local rel = math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-		val = min + (max - min) * rel
-		render(); callback(val)
-	end
-	hit.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			dragging = true; apply(i)
-		end
-	end)
-	UIS.InputChanged:Connect(function(i)
-		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then apply(i) end
-	end)
-	UIS.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
-	end)
-	render()
-	return { set = function(v) val = v; render(); callback(v) end, get = function() return val end }
-end
-
-local function makeSection(parent, title)
-	local l = new("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1,
-		Font = Enum.Font.GothamBold, TextSize = 10, Text = string.upper(title),
-		TextXAlignment = Enum.TextXAlignment.Left,
-	}, parent)
-	theme(l, "TextColor", "accent")
-	return l
-end
-
-local function makeButton(parent, text, danger, callback)
-	local b = new("TextButton", {
-		Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 0.85, AutoButtonColor = false,
-		Font = Enum.Font.GothamMedium, TextSize = 12, Text = text, TextColor3 = Theme.text,
-	}, parent)
-	corner(b, 8); stroke(b, danger and "danger" or "stroke")
-	if danger then theme(b, "TextColor", "danger") else theme(b, "TextColor", "text") end
-	alpha(b, "BackgroundTransparency", 0.85)
-	b.MouseEnter:Connect(function()
-		Tween:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0.7 }):Play()
-	end)
-	b.MouseLeave:Connect(function()
-		Tween:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0.85 }):Play()
-	end)
-	b.MouseButton1Click:Connect(callback)
-	return b
-end
-
----------------------------------------------------------------------
--- Ventana principal
----------------------------------------------------------------------
-local Main = new("Frame", {
-	Size = UDim2.new(0, 640, 0, 420), Position = UDim2.new(0.5, -320, 0.5, -210),
-	BackgroundTransparency = 0.04, ClipsDescendants = true, Visible = false,
-}, Gui)
-corner(Main, 14); stroke(Main, "stroke"); alpha(Main, "BackgroundTransparency", 0.04)
-theme(Main, "BackgroundColor3", "bg")
-
-local Glow = new("Frame", {
-	Size = UDim2.new(0, 320, 0, 320), Position = UDim2.new(0, -120, 0, -160),
-	BackgroundTransparency = 1, ZIndex = 0,
-}, Main)
-corner(Glow, 160)
-local GlowGrad = new("UIGradient", {
-	Color = ColorSequence.new(Theme.accent, Theme.bg),
-	Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.75), NumberSequenceKeypoint.new(1, 1) }),
-	Rotation = 45,
-}, Glow)
-
--- Header
-local Header = new("Frame", {
-	Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1,
-}, Main)
-new("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundTransparency = 0.75 }, Header)
-new("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundTransparency = 0.75 }, Header).BackgroundColor3 = Theme.stroke
-
-local Title = new("TextLabel", {
-	Size = UDim2.new(0, 260, 0, 20), Position = UDim2.new(0, 20, 0, 10), BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBlack, TextSize = 15, Text = "AETHER", TextXAlignment = Enum.TextXAlignment.Left,
-}, Header)
-theme(Title, "TextColor", "accent")
-local Sub = new("TextLabel", {
-	Size = UDim2.new(0, 260, 0, 12), Position = UDim2.new(0, 21, 0, 28), BackgroundTransparency = 1,
-	Font = Enum.Font.Gotham, TextSize = 10, Text = "hub · v1.0 · delta", TextXAlignment = Enum.TextXAlignment.Left,
-}, Header)
-theme(Sub, "TextColor", "dim")
-
-local function headerBtn(x, glyph, cb)
-	local b = new("TextButton", {
-		Size = UDim2.new(0, 26, 0, 26), Position = UDim2.new(1, x, 0, 11), BackgroundTransparency = 0.9,
-		Font = Enum.Font.GothamBold, TextSize = 13, Text = glyph, TextColor3 = Theme.dim,
-	}, Header)
-	corner(b, 7); stroke(b, "stroke"); alpha(b, "BackgroundTransparency", 0.9); theme(b, "TextColor", "dim")
-	b.MouseEnter:Connect(function() Tween:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0.7 }):Play() end)
-	b.MouseLeave:Connect(function() Tween:Create(b, TweenInfo.new(0.15), { BackgroundTransparency = 0.9 }):Play() end)
-	b.MouseButton1Click:Connect(cb)
-	return b
-end
-
--- Body: sidebar + contenido
-local Sidebar = new("Frame", {
-	Size = UDim2.new(0, 148, 1, -48), Position = UDim2.new(0, 0, 0, 48),
-	BackgroundTransparency = 1,
-}, Main)
-new("Frame", { Size = UDim2.new(0, 1, 1, -24), Position = UDim2.new(0, 148, 0, 12), BackgroundTransparency = 0.8 }, Sidebar).BackgroundColor3 = Theme.stroke
-local TabList = new("Frame", { Size = UDim2.new(1, -16, 1, -16), Position = UDim2.new(0, 8, 0, 8), BackgroundTransparency = 1 }, Sidebar)
-new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, TabList)
-
-local Content = new("ScrollingFrame", {
-	Size = UDim2.new(1, -168, 1, -64), Position = UDim2.new(0, 160, 0, 56),
-	BackgroundTransparency = 1, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.accent,
-	CanvasSize = UDim2.new(0, 0, 0, 0), BorderSizePixel = 0,
-}, Main)
-new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, Content)
-Content.ChildAdded:Connect(function() task.defer(function()
-	Content.CanvasSize = UDim2.new(0, 0, 0, Content.UIListLayout.AbsoluteContentSize.Y + 20)
-end) end)
-
-local Tabs, ActiveTab = {}, nil
-local function makeTab(name, order)
-	local btn = new("TextButton", {
-		Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1, AutoButtonColor = false,
-		Font = Enum.Font.GothamMedium, TextSize = 12, Text = name,
-		TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Theme.dim,
-	}, TabList)
-	btn.LayoutOrder = order
-	local pad = new("Frame", { Size = UDim2.new(0, 3, 0, 0), BackgroundTransparency = 1 }, btn)
-	local marker = new("Frame", { Size = UDim2.new(0, 3, 0, 0), Position = UDim2.new(0, 0, 0.5, 0) }, btn)
-	corner(marker, 2); theme(marker, "BackgroundColor3", "accent")
-	new("UIPadding", { PaddingLeft = UDim.new(0, 12) }, btn)
-	theme(btn, "TextColor", "dim")
-
-	local page = new("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, Visible = false }, Content)
-	new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, page)
-	local pg = new("UISizeConstraint", {}, page)
-
-	Tabs[name] = { btn = btn, page = page, marker = marker }
-
-	btn.MouseEnter:Connect(function()
-		if ActiveTab ~= name then Tween:Create(btn, TweenInfo.new(0.12), { TextColor3 = Theme.text }):Play() end
-	end)
-	btn.MouseLeave:Connect(function()
-		if ActiveTab ~= name then Tween:Create(btn, TweenInfo.new(0.12), { TextColor3 = Theme.dim }):Play() end
-	end)
-	btn.MouseButton1Click:Connect(function() SelectTab(name) end)
-	return page
-end
-
-function SelectTab(name)
-	ActiveTab = name
-	for n, t in pairs(Tabs) do
-		local on = n == name
-		t.page.Visible = on
-		t.marker.Size = on and UDim2.new(0, 3, 0, 18) or UDim2.new(0, 3, 0, 0)
-		Tween:Create(t.btn, TweenInfo.new(0.12), { TextColor3 = on and Theme.accent or Theme.dim }):Play()
-		t.btn.BackgroundTransparency = on and 0.9 or 1
-	end
-end
-
----------------------------------------------------------------------
--- Pestañas
----------------------------------------------------------------------
-local pMovement = makeTab("Movimiento", 1)
-local pPlayer   = makeTab("Jugador", 2)
-local pVisual   = makeTab("Visuales", 3)
-local pWorld    = makeTab("Mundo", 4)
-local pCredits  = makeTab("Créditos", 5)
-local pSettings = makeTab("Ajustes", 6)
-
----------------------------------------------------------------------
--- Fly
----------------------------------------------------------------------
-local Fly = { on = false, bv = nil, bg = nil, conn = nil }
-local function stopFly()
-	Fly.on = false
-	if Fly.conn then Fly.conn:Disconnect(); Fly.conn = nil end
-	if Fly.bv then Fly.bv:Destroy(); Fly.bv = nil end
-	if Fly.bg then Fly.bg:Destroy(); Fly.bg = nil end
-	local ch = LP.Character
-	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-	if hum then hum.PlatformStand = false end
-end
-
-local function startFly()
-	local ch = LP.Character
-	local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-	if not hrp or not hum then return end
-	Fly.on = true
-	hum.PlatformStand = true
-	local bv = new("BodyVelocity", { MaxForce = Vector3.new(1e5, 1e5, 1e5), P = 1500, Velocity = Vector3.zero }, hrp)
-	local bg = new("BodyGyro", { MaxTorque = Vector3.new(1e5, 1e5, 1e5), P = 1500, D = 100, CFrame = hrp.CFrame }, hrp)
-	Fly.bv, Fly.bg = bv, bg
-	Fly.conn = RunService.RenderStepped:Connect(function()
-		if not hrp.Parent then stopFly(); return end
-		local cam = workspace.CurrentCamera
-		local dir = Vector3.zero
-		if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
-		if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
-		if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
-		if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
-		if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
-		if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
-		bv.Velocity = dir.Magnitude > 0 and dir.Unit * State.flySpeed or Vector3.zero
-		bg.CFrame = cam.CFrame
-	end)
-end
-
----------------------------------------------------------------------
--- Fullbright / ESP / Anti-AFK
----------------------------------------------------------------------
-local LightBackup = nil
-local function setFullbright(on)
-	if on then
-		LightBackup = {
-			Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
-			Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient,
-			GlobalShadows = Lighting.GlobalShadows, FogEnd = Lighting.FogEnd,
+local function cloneColorTable(c)
+	if type(c) == "table" then
+		return {
+			R = math.clamp(tonumber(c.R) or 0, 0, 255),
+			G = math.clamp(tonumber(c.G) or 0, 0, 255),
+			B = math.clamp(tonumber(c.B) or 0, 0, 255),
 		}
-		Lighting.Brightness = 2.4; Lighting.ClockTime = 14
-		Lighting.Ambient = Color3.fromRGB(150, 150, 165)
-		Lighting.OutdoorAmbient = Color3.fromRGB(160, 160, 180)
-		Lighting.GlobalShadows = false; Lighting.FogEnd = 1e6
-	elseif LightBackup then
-		for k, v in pairs(LightBackup) do pcall(function() Lighting[k] = v end) end
-		LightBackup = nil
 	end
+	return { R = 0, G = 0, B = 0 }
 end
 
-local function clearESP()
-	for _, h in pairs(HIGHLIGHTS) do pcall(function() h:Destroy() end) end
-	HIGHLIGHTS = {}
+local function createFreshConfig()
+	return {
+		WalkSpeedEnabled = DefaultConfig.WalkSpeedEnabled,
+		WalkSpeedValue = DefaultConfig.WalkSpeedValue,
+		JumpPowerEnabled = DefaultConfig.JumpPowerEnabled,
+		JumpPowerValue = DefaultConfig.JumpPowerValue,
+		NoclipEnabled = DefaultConfig.NoclipEnabled,
+		InfiniteJumpEnabled = DefaultConfig.InfiniteJumpEnabled,
+		AccentColor = cloneColorTable(DefaultConfig.AccentColor),
+		PanelColor = cloneColorTable(DefaultConfig.PanelColor),
+		SortAscending = DefaultConfig.SortAscending,
+		Waypoints = {}
+	}
 end
 
-local function refreshESP()
-	clearESP()
-	if not State.esp then return end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP and plr.Character then
-			local hl = Instance.new("Highlight")
-			hl.FillColor = Theme.accent; hl.FillTransparency = 0.6
-			hl.OutlineColor = Theme.accent; hl.OutlineTransparency = 0
-			hl.Adornee = plr.Character; hl.Parent = plr.Character
-			HIGHLIGHTS[plr.UserId] = hl
+local Config = createFreshConfig()
+
+local function canUseFileIO()
+	return type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+end
+
+local function saveConfig()
+	if not canUseFileIO() then return end
+
+	local payload = {
+		WalkSpeedEnabled = Config.WalkSpeedEnabled == true,
+		WalkSpeedValue = tonumber(Config.WalkSpeedValue) or DefaultConfig.WalkSpeedValue,
+		JumpPowerEnabled = Config.JumpPowerEnabled == true,
+		JumpPowerValue = tonumber(Config.JumpPowerValue) or DefaultConfig.JumpPowerValue,
+		NoclipEnabled = Config.NoclipEnabled == true,
+		InfiniteJumpEnabled = Config.InfiniteJumpEnabled == true,
+		AccentColor = cloneColorTable(Config.AccentColor),
+		PanelColor = cloneColorTable(Config.PanelColor),
+		SortAscending = (Config.SortAscending ~= false),
+		Waypoints = {}
+	}
+
+	if type(Config.Waypoints) == "table" then
+		for _, wp in ipairs(Config.Waypoints) do
+			if type(wp) == "table" then
+				table.insert(payload.Waypoints, {
+					Name = tostring(wp.Name or "Punto"),
+					X = tonumber(wp.X) or 0,
+					Y = tonumber(wp.Y) or 0,
+					Z = tonumber(wp.Z) or 0
+				})
+			end
+		end
+	end
+
+	pcall(function()
+		writefile(CONFIG_FILE, HttpService:JSONEncode(payload))
+	end)
+end
+
+local function loadConfig()
+	Config = createFreshConfig()
+	if not canUseFileIO() then return end
+
+	local exists = false
+	pcall(function()
+		exists = isfile(CONFIG_FILE)
+	end)
+	if not exists then return end
+
+	local raw = nil
+	pcall(function()
+		raw = readfile(CONFIG_FILE)
+	end)
+	if type(raw) ~= "string" or raw == "" then return end
+
+	local ok, decoded = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+	if not ok or type(decoded) ~= "table" then return end
+
+	if type(decoded.WalkSpeedEnabled) == "boolean" then Config.WalkSpeedEnabled = decoded.WalkSpeedEnabled end
+	if type(decoded.WalkSpeedValue) == "number" then Config.WalkSpeedValue = math.clamp(decoded.WalkSpeedValue, 8, 250) end
+	if type(decoded.JumpPowerEnabled) == "boolean" then Config.JumpPowerEnabled = decoded.JumpPowerEnabled end
+	if type(decoded.JumpPowerValue) == "number" then Config.JumpPowerValue = math.clamp(decoded.JumpPowerValue, 10, 300) end
+	if type(decoded.NoclipEnabled) == "boolean" then Config.NoclipEnabled = decoded.NoclipEnabled end
+	if type(decoded.InfiniteJumpEnabled) == "boolean" then Config.InfiniteJumpEnabled = decoded.InfiniteJumpEnabled end
+
+	if type(decoded.AccentColor) == "table" then
+		Config.AccentColor = cloneColorTable(decoded.AccentColor)
+	end
+	if type(decoded.PanelColor) == "table" then
+		Config.PanelColor = cloneColorTable(decoded.PanelColor)
+	end
+
+	if type(decoded.SortAscending) == "boolean" then
+		Config.SortAscending = decoded.SortAscending
+	else
+		Config.SortAscending = true
+	end
+
+	Config.Waypoints = {}
+	if type(decoded.Waypoints) == "table" then
+		for _, wp in ipairs(decoded.Waypoints) do
+			if type(wp) == "table" and type(wp.X) == "number" and type(wp.Y) == "number" and type(wp.Z) == "number" then
+				table.insert(Config.Waypoints, {
+					Name = tostring(wp.Name or "Punto"),
+					X = math.round(wp.X * 10) / 10,
+					Y = math.round(wp.Y * 10) / 10,
+					Z = math.round(wp.Z * 10) / 10
+				})
+			end
 		end
 	end
 end
 
-local noclipConn
-local function setNoclip(on)
-	if on then
-		noclipConn = RunService.Stepped:Connect(function()
-			local ch = LP.Character
-			if ch then
-				for _, p in ipairs(ch:GetDescendants()) do
-					if p:IsA("BasePart") then p.CanCollide = false end
+loadConfig()
+
+--====================================================================
+--  UTILIDADES DE PERSONAJE Y TELETRANSPORTE
+--====================================================================
+local function getCharacter()
+	return LocalPlayer.Character
+end
+
+local function getHumanoid()
+	local char = getCharacter()
+	return char and char:FindFirstChildOfClass("Humanoid") or nil
+end
+
+local function getHRP()
+	local char = getCharacter()
+	return char and char:FindFirstChild("HumanoidRootPart") or nil
+end
+
+local function teleportToPoint(wp)
+	if type(wp) ~= "table" then return end
+	local hrp = getHRP()
+	if not hrp then return end
+
+	local x = tonumber(wp.X) or 0
+	local y = tonumber(wp.Y) or 0
+	local z = tonumber(wp.Z) or 0
+
+	pcall(function()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(x, y + 2, z)
+	end)
+end
+
+--====================================================================
+--  MOTOR DE MOVIMIENTO (WalkSpeed, JumpPower, Noclip, InfJump)
+--====================================================================
+local originalWalkSpeed = 16
+local originalJumpPower = 50
+local originalUseJumpPower = true
+local noclipSnapshot = {}
+
+local function captureCharacterDefaults(hum)
+	if not hum then return end
+	originalWalkSpeed = hum.WalkSpeed
+	originalUseJumpPower = hum.UseJumpPower
+	if hum.UseJumpPower then
+		originalJumpPower = hum.JumpPower
+	else
+		originalJumpPower = hum.JumpHeight
+	end
+end
+
+local function applyMovementToHumanoid(hum)
+	if not hum then return end
+
+	if Config.WalkSpeedEnabled then
+		hum.WalkSpeed = tonumber(Config.WalkSpeedValue) or 16
+	else
+		hum.WalkSpeed = originalWalkSpeed
+	end
+
+	if Config.JumpPowerEnabled then
+		local val = tonumber(Config.JumpPowerValue) or 50
+		if hum.UseJumpPower then
+			hum.JumpPower = val
+		else
+			hum.JumpHeight = math.clamp(val / 3.5, 2, 120)
+		end
+	else
+		if hum.UseJumpPower then
+			hum.JumpPower = originalJumpPower
+		else
+			hum.JumpHeight = originalJumpPower
+		end
+	end
+end
+
+local function restoreNoclipParts()
+	local char = getCharacter()
+	if char then
+		for part, wasCollidable in pairs(noclipSnapshot) do
+			if part and part.Parent and part:IsA("BasePart") then
+				part.CanCollide = wasCollidable
+			end
+		end
+	end
+	table.clear(noclipSnapshot)
+end
+
+local function applyNoclipStep()
+	local char = getCharacter()
+	if not char then return end
+
+	if Config.NoclipEnabled then
+		for _, desc in ipairs(char:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				if noclipSnapshot[desc] == nil then
+					noclipSnapshot[desc] = desc.CanCollide
+				end
+				desc.CanCollide = false
+			end
+		end
+	elseif next(noclipSnapshot) ~= nil then
+		restoreNoclipParts()
+	end
+end
+
+UserInputService.JumpRequest:Connect(function()
+	if not Config.InfiniteJumpEnabled then return end
+	local hum = getHumanoid()
+	if hum and hum.Health > 0 then
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+	end
+end)
+
+local function bindCharacter(char)
+	if not char then return end
+	table.clear(noclipSnapshot)
+	local hum = char:WaitForChild("Humanoid", 10)
+	if hum then
+		captureCharacterDefaults(hum)
+		applyMovementToHumanoid(hum)
+	end
+end
+
+if LocalPlayer.Character then
+	task.spawn(bindCharacter, LocalPlayer.Character)
+end
+LocalPlayer.CharacterAdded:Connect(bindCharacter)
+
+RunService.Stepped:Connect(function()
+	local hum = getHumanoid()
+	if hum and hum.Health > 0 then
+		applyMovementToHumanoid(hum)
+	end
+	applyNoclipStep()
+end)
+
+--====================================================================
+--  PALETA Y SISTEMA DE TEMAS (SIN UISTROKE)
+--====================================================================
+local function rgbFromTable(tbl)
+	return Color3.fromRGB(
+		math.clamp(math.floor((tonumber(tbl.R) or 0) + 0.5), 0, 255),
+		math.clamp(math.floor((tonumber(tbl.G) or 0) + 0.5), 0, 255),
+		math.clamp(math.floor((tonumber(tbl.B) or 0) + 0.5), 0, 255)
+	)
+end
+
+local function luminance(c)
+	return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B
+end
+
+local function shiftColor(c, delta)
+	return Color3.new(
+		math.clamp(c.R + delta, 0, 1),
+		math.clamp(c.G + delta, 0, 1),
+		math.clamp(c.B + delta, 0, 1)
+	)
+end
+
+local function getPalette()
+	local panel = rgbFromTable(Config.PanelColor)
+	local accent = rgbFromTable(Config.AccentColor)
+	local isLight = luminance(panel) > 0.45
+
+	local base = isLight and shiftColor(panel, -0.06) or shiftColor(panel, -0.04)
+	local card = isLight and shiftColor(panel, -0.04) or shiftColor(panel, 0.045)
+	local track = isLight and shiftColor(panel, -0.14) or shiftColor(panel, 0.11)
+	local textPrimary = isLight and Color3.fromRGB(24, 27, 33) or Color3.fromRGB(236, 239, 244)
+	local textMuted = isLight and Color3.fromRGB(92, 99, 112) or Color3.fromRGB(152, 160, 174)
+
+	return {
+		Base = base,
+		Panel = panel,
+		Card = card,
+		Track = track,
+		Accent = accent,
+		TextPrimary = textPrimary,
+		TextMuted = textMuted,
+		IsLight = isLight
+	}
+end
+
+local ThemeBindings = {}
+local RowVisualSyncCallbacks = {}
+local syncSortButtonLabel = nil
+local syncClearAllButton = nil
+
+local function bindTheme(inst, role)
+	if not inst then return end
+	if not ThemeBindings[inst] then
+		ThemeBindings[inst] = {}
+	end
+	table.insert(ThemeBindings[inst], role)
+
+	local pal = getPalette()
+	if role == "Base" then inst.BackgroundColor3 = pal.Base
+	elseif role == "Panel" then inst.BackgroundColor3 = pal.Panel
+	elseif role == "Card" then inst.BackgroundColor3 = pal.Card
+	elseif role == "Accent" then inst.BackgroundColor3 = pal.Accent
+	elseif role == "TextPrimary" then inst.TextColor3 = pal.TextPrimary
+	elseif role == "TextMuted" then inst.TextColor3 = pal.TextMuted
+	end
+end
+
+local function applyTheme()
+	local pal = getPalette()
+	for inst, roles in pairs(ThemeBindings) do
+		if inst and inst.Parent then
+			for _, role in ipairs(roles) do
+				if role == "Base" and inst:IsA("GuiObject") then
+					inst.BackgroundColor3 = pal.Base
+				elseif role == "Panel" and inst:IsA("GuiObject") then
+					inst.BackgroundColor3 = pal.Panel
+				elseif role == "Card" and inst:IsA("GuiObject") then
+					inst.BackgroundColor3 = pal.Card
+				elseif role == "Accent" and inst:IsA("GuiObject") then
+					inst.BackgroundColor3 = pal.Accent
+				elseif role == "TextPrimary" and (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")) then
+					inst.TextColor3 = pal.TextPrimary
+				elseif role == "TextMuted" and (inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox")) then
+					inst.TextColor3 = pal.TextMuted
 				end
 			end
-		end)
-	elseif noclipConn then noclipConn:Disconnect(); noclipConn = nil end
+		end
+	end
+
+	for _, fn in ipairs(RowVisualSyncCallbacks) do
+		pcall(fn)
+	end
+
+	if type(syncSortButtonLabel) == "function" then
+		pcall(syncSortButtonLabel)
+	end
+	if type(syncClearAllButton) == "function" then
+		pcall(syncClearAllButton)
+	end
 end
 
-local function applyChar(ch)
-	local hum = ch:WaitForChild("Humanoid", 5)
-	if not hum then return end
-	hum.WalkSpeed = State.speed
-	hum.JumpPower = State.jump
-	hum.UseJumpPower = true
-	if State.esp then task.delay(0.4, refreshESP) end
+local function round(inst, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius or 8)
+	c.Parent = inst
+	return c
 end
 
-cn(LP.CharacterAdded, function(ch) task.delay(0.6, function() applyChar(ch) end) end)
-
-cn(UIS.JumpRequest, function()
-	if State.infJump then
-		local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-		if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+--====================================================================
+--  CONSTRUCCIÓN DE GUI PRINCIPAL (AETHER HUB)
+--====================================================================
+local guiParent = nil
+pcall(function()
+	if type(gethui) == "function" then
+		guiParent = gethui()
 	end
 end)
+if not guiParent then
+	guiParent = LocalPlayer:WaitForChild("PlayerGui")
+end
 
-cn(LP.Idled, function()
-	if State.antiAfk then
-		pcall(function()
-			VirtualUser:CaptureController()
-			VirtualUser:ClickButton2(Vector2.new())
-		end)
-	end
+local existingGui = guiParent:FindFirstChild("AetherHub_Gui")
+if existingGui then
+	existingGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AetherHub_Gui"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = guiParent
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Name = "ToggleButton"
+toggleBtn.Size = UDim2.fromOffset(108, 32)
+toggleBtn.Position = UDim2.new(0, 18, 0.5, -16)
+toggleBtn.BorderSizePixel = 0
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 12
+toggleBtn.Text = "Aether Hub"
+toggleBtn.Parent = screenGui
+round(toggleBtn, 8)
+bindTheme(toggleBtn, "Panel")
+bindTheme(toggleBtn, "TextPrimary")
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.fromOffset(540, 360)
+mainFrame.Position = UDim2.new(0.5, -270, 0.5, -180)
+mainFrame.BorderSizePixel = 0
+mainFrame.Visible = true
+mainFrame.Parent = screenGui
+round(mainFrame, 10)
+bindTheme(mainFrame, "Base")
+
+local topBar = Instance.new("Frame")
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, 0, 0, 40)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+round(topBar, 10)
+bindTheme(topBar, "Panel")
+
+local topSquarePatch = Instance.new("Frame")
+topSquarePatch.Size = UDim2.new(1, 0, 0, 10)
+topSquarePatch.Position = UDim2.new(0, 0, 1, -10)
+topSquarePatch.BorderSizePixel = 0
+topSquarePatch.Parent = topBar
+bindTheme(topSquarePatch, "Panel")
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -110, 1, 0)
+titleLbl.Position = UDim2.fromOffset(14, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 14
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Text = "Aether Hub"
+titleLbl.Parent = topBar
+bindTheme(titleLbl, "TextPrimary")
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(64, 24)
+minBtn.Position = UDim2.new(1, -76, 0.5, -12)
+minBtn.BorderSizePixel = 0
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 11
+minBtn.Text = "Ocultar"
+minBtn.Parent = topBar
+round(minBtn, 6)
+bindTheme(minBtn, "Card")
+bindTheme(minBtn, "TextMuted")
+
+local function setHubVisible(vis)
+	mainFrame.Visible = vis
+	toggleBtn.Visible = not vis
+end
+
+minBtn.MouseButton1Click:Connect(function()
+	setHubVisible(false)
 end)
 
-cn(Players.PlayerAdded, function() if State.esp then task.delay(1, refreshESP) end end)
-cn(Players.PlayerRemoving, function(p)
-	if HIGHLIGHTS[p.UserId] then HIGHLIGHTS[p.UserId]:Destroy(); HIGHLIGHTS[p.UserId] = nil end
+toggleBtn.MouseButton1Click:Connect(function()
+	setHubVisible(true)
 end)
 
----------------------------------------------------------------------
--- Contenido: Movimiento
----------------------------------------------------------------------
-makeSection(pMovement, "Vuelo")
-makeToggle(pMovement, false, function(v)
-	if v then startFly() else stopFly() end
-	State.fly = v
-	notify("Vuelo", v and "Activado" or "Desactivado")
-end)
-makeSlider(pMovement, 10, 400, 60, " u/s", function(v) State.flySpeed = v end)
+do
+	local dragging = false
+	local dragInput = nil
+	local dragStart = nil
+	local startPos = nil
 
-makeSection(pMovement, "Velocidad")
-local speedSlider = makeSlider(pMovement, 16, 350, 16, " ws", function(v)
-	State.speed = v
-	local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-	if hum then hum.WalkSpeed = v end
-end)
+	topBar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = mainFrame.Position
+			dragInput = input
 
-makeSection(pMovement, "Salto")
-local jumpSlider = makeSlider(pMovement, 50, 500, 50, " jp", function(v)
-	State.jump = v
-	local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-	if hum then hum.JumpPower = v; hum.UseJumpPower = true end
-end)
-
-makeToggle(pMovement, false, function(v)
-	State.infJump = v
-	if v then notify("Salto infinito", "Activado") end
-end)
-
-makeToggle(pMovement, false, function(v)
-	State.noclip = v; setNoclip(v)
-end)
-
----------------------------------------------------------------------
--- Contenido: Jugador
----------------------------------------------------------------------
-makeSection(pPlayer, "Anti-AFK")
-makeToggle(pPlayer, false, function(v)
-	State.antiAfk = v
-	notify("Anti-AFK", v and "Bypass activo" or "Desactivado")
-end)
-
-makeSection(pPlayer, "Acciones")
-makeButton(pPlayer, "Reaparecer", false, function()
-	local ch = LP.Character
-	if ch and ch:FindFirstChildOfClass("Humanoid") then ch:FindFirstChildOfClass("Humanoid"):TakeDamage(0) end
-	notify("Personaje", "Reapareciendo")
-end)
-
-makeButton(pPlayer, "Congelar / Descongelar", false, function()
-	local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-	if hrp then
-		hrp.Anchored = not hrp.Anchored
-		notify("Físicas", hrp.Anchored and "Congelado" or "Libre")
-	end
-end)
-
-makeButton(pPlayer, "Rejoin al servidor", false, function()
-	notify("Servidor", "Reconectando…")
-	task.wait(0.6)
-	pcall(function() Teleport:Teleport(game.PlaceId, LP) end)
-end)
-
----------------------------------------------------------------------
--- Contenido: Visuales
----------------------------------------------------------------------
-makeSection(pVisual, "Iluminación")
-makeToggle(pVisual, false, function(v)
-	State.fullbright = v; setFullbright(v)
-end)
-
-makeSection(pVisual, "Jugadores")
-makeToggle(pVisual, false, function(v)
-	State.esp = v; refreshESP()
-	notify("ESP", v and "Resaltado activo" or "Apagado")
-end)
-
-makeSection(pVisual, "Cámara")
-makeSlider(pVisual, 40, 120, 70, "°", function(v)
-	State.fov = v
-	local cam = workspace.CurrentCamera
-	if cam then cam.FieldOfView = v end
-end)
-
----------------------------------------------------------------------
--- Contenido: Mundo
----------------------------------------------------------------------
-makeSection(pWorld, "Teleport")
-makeButton(pWorld, "Ir al spawn", false, function()
-	local ch = LP.Character
-	if not ch then return end
-	local sp = workspace:FindFirstChildOfClass("SpawnLocation")
-	local cf = sp and (sp.CFrame + Vector3.new(0, 4, 0)) or CFrame.new(0, 60, 0)
-	ch:PivotTo(cf)
-	notify("Teleport", "Spawn")
-end)
-
-local PlayerList = new("Frame", { Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1 }, pWorld)
-new("UIListLayout", { Padding = UDim.new(0, 6) }, PlayerList)
-PlayerList.ChildAdded:Connect(function() task.defer(function()
-	PlayerList.Size = UDim2.new(1, 0, 0, PlayerList.UIListLayout.AbsoluteContentSize.Y)
-end) end)
-
-local function renderPlayerList()
-	for _, c in ipairs(PlayerList:GetChildren()) do
-		if c:IsA("TextButton") then c:Destroy() end
-	end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LP then
-			local b = new("TextButton", {
-				Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 0.9, AutoButtonColor = false,
-				Font = Enum.Font.Gotham, TextSize = 11, Text = "→  " .. plr.Name,
-				TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Theme.text,
-			}, PlayerList)
-			corner(b, 7); stroke(b, "stroke"); alpha(b, "BackgroundTransparency", 0.9)
-			new("UIPadding", { PaddingLeft = UDim.new(0, 10) }, b)
-			b.MouseButton1Click:Connect(function()
-				local ch = plr.Character
-				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-				local my = LP.Character
-				if hrp and my then my:PivotTo(hrp.CFrame + Vector3.new(0, 3, 0)); notify("Teleport", plr.Name) end
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
 			end)
 		end
-	end
-	PlayerList.Size = UDim2.new(1, 0, 0, PlayerList.UIListLayout.AbsoluteContentSize.Y)
-end
-
-makeSection(pWorld, "Lista de jugadores")
-renderPlayerList()
-makeButton(pWorld, "Actualizar lista", false, renderPlayerList)
-
----------------------------------------------------------------------
--- Contenido: Créditos
----------------------------------------------------------------------
-local CreditBox = new("Frame", { Size = UDim2.new(1, 0, 0, 150), BackgroundTransparency = 0.9 }, pCredits)
-corner(CreditBox, 10); stroke(CreditBox, "stroke"); alpha(CreditBox, "BackgroundTransparency", 0.9)
-local CredTitle = new("TextLabel", {
-	Size = UDim2.new(1, -24, 0, 22), Position = UDim2.new(0, 14, 0, 12), BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBlack, TextSize = 14, Text = "AETHER HUB", TextXAlignment = Enum.TextXAlignment.Left,
-}, CreditBox)
-theme(CredTitle, "TextColor", "accent")
-local CredBody = new("TextLabel", {
-	Size = UDim2.new(1, -28, 0, 90), Position = UDim2.new(0, 14, 0, 40), BackgroundTransparency = 1,
-	Font = Enum.Font.Gotham, TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "Framework de UI + suite de funciones escrita a mano.\nEstilo neón, tema en caliente, config persistente.\nHecho para Delta · Luau.",
-}, CreditBox)
-theme(CredBody, "TextColor", "dim")
-
-makeButton(pCredits, "Copiar discord del hub", false, function()
-	pcall(function() setclipboard("discord.gg/aetherhub") end)
-	notify("Portapapeles", "discord.gg/aetherhub")
-end)
-
-makeButton(pCredits, "Copiar versión", false, function()
-	pcall(function() setclipboard("AetherHub v1.0") end)
-	notify("Portapapeles", "AetherHub v1.0")
-end)
-
----------------------------------------------------------------------
--- Contenido: Ajustes
----------------------------------------------------------------------
-makeSection(pSettings, "Acento")
-
-local Presets = {
-	"#9664FF", "#4FC3FF", "#3DFFA8", "#FFD166",
-	"#FF6B9D", "#FF4D4D", "#B4B4C8", "#00E5C0",
-}
-
-local PresetGrid = new("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1 }, pSettings)
-new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6) }, PresetGrid)
-
-for _, hex in ipairs(Presets) do
-	local c = Color3.fromHex(hex)
-	local b = new("TextButton", { Size = UDim2.new(0, 26, 0, 26), BackgroundColor3 = c, Text = "" }, PresetGrid)
-	corner(b, 8); stroke(b, "stroke")
-	b.MouseButton1Click:Connect(function()
-		Theme.accent = c; State.accent = hex; ApplyTheme()
-		notify("Tema", hex)
 	end)
-end
 
-local HexRow = new("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1 }, pSettings)
-local HexBox = new("TextBox", {
-	Size = UDim2.new(0, 110, 1, 0), BackgroundTransparency = 0.88, PlaceholderText = "#RRGGBB",
-	Font = Enum.Font.Code, TextSize = 12, Text = "", ClearTextOnFocus = false, TextColor3 = Theme.text,
-}, HexRow)
-corner(HexBox, 8); stroke(HexBox, "stroke"); alpha(HexBox, "BackgroundTransparency", 0.88)
-HexBox.FocusLost:Connect(function()
-	local h = HexBox.Text:gsub("%s", "")
-	if #h == 6 or #h == 7 then
-		pcall(function()
-			local col = Color3.fromHex(h:sub(1, 1) == "#" and h or "#" .. h)
-			Theme.accent = col; State.accent = h; ApplyTheme(); notify("Tema", "Acento aplicado")
-		end)
-	end
-end)
-
-makeSection(pSettings, "Interfaz")
-makeSlider(pSettings, 0, 0.85, 0.04, "", function(v)
-	Theme.transparency = v; State.transparency = v; ApplyTheme()
-end)
-
-makeSection(pSettings, "Configuración")
-makeButton(pSettings, "Guardar configuración", false, function()
-	local data = HttpService:JSONEncode(State)
-	local ok = pcall(function() writefile(CONFIG_PATH, data) end)
-	notify("Config", ok and "Guardada en disco" or "Sin acceso a disco")
-end)
-
-makeButton(pSettings, "Cargar configuración", false, function()
-	local ok, raw = pcall(function() return readfile(CONFIG_PATH) end)
-	if not ok or not raw then return notify("Config", "No existe archivo") end
-	local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
-	if not ok2 or type(data) ~= "table" then return notify("Config", "Archivo inválido") end
-	for k, v in pairs(data) do
-		if Setters[k] then pcall(Setters[k], v) end
-	end
-	notify("Config", "Cargada")
-end)
-
-makeButton(pSettings, "Restablecer", true, function()
-	pcall(function() delfile(CONFIG_PATH) end)
-	State.speed = 16; State.jump = 50; State.flySpeed = 60; State.fov = 70
-	State.accent = "#9664FF"; State.transparency = 0.04
-	Theme.accent = Color3.fromHex("#9664FF"); Theme.transparency = 0.04
-	ApplyTheme()
-	speedSlider.set(16); jumpSlider.set(50)
-	local cam = workspace.CurrentCamera
-	if cam then cam.FieldOfView = 70 end
-	notify("Config", "Restablecida")
-end)
-
-makeButton(pSettings, "Desvincular script", true, function()
-	if getgenv().AetherHubUnload then getgenv().AetherHubUnload() end
-end)
-
----------------------------------------------------------------------
--- Setters para carga de config
----------------------------------------------------------------------
-Setters.speed = function(v) speedSlider.set(v) end
-Setters.jump = function(v) jumpSlider.set(v) end
-Setters.flySpeed = function(v) State.flySpeed = v end
-Setters.accent = function(v)
-	pcall(function()
-		Theme.accent = Color3.fromHex(v); ApplyTheme()
-	end)
-end
-Setters.transparency = function(v) Theme.transparency = v; ApplyTheme() end
-
----------------------------------------------------------------------
--- Minimizar / cerrar
----------------------------------------------------------------------
-local Pill = new("TextButton", {
-	Size = UDim2.new(0, 128, 0, 34), Position = UDim2.new(0, 20, 0, 20),
-	BackgroundTransparency = 0.05, Visible = false, AutoButtonColor = false,
-	Font = Enum.Font.GothamBold, TextSize = 12, Text = "AETHER  ▸",
-}, Gui)
-corner(Pill, 10); stroke(Pill, "stroke"); alpha(Pill, "BackgroundTransparency", 0.05)
-theme(Pill, "BackgroundColor3", "panel"); theme(Pill, "TextColor", "accent")
-
-Pill.MouseButton1Click:Connect(function()
-	Pill.Visible = false
-	Main.Visible = true
-	Main.Size = UDim2.new(0, 600, 0, 380)
-	Tween:Create(Main, TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-		Size = UDim2.new(0, 640, 0, 420),
-	}):Play()
-end)
-
-headerBtn(-34, "—", function()
-	Main.Visible = false
-	Pill.Visible = true
-end)
-headerBtn(-66, "✕", function()
-	if getgenv().AetherHubUnload then getgenv().AetherHubUnload() end
-end)
-
--- Drag
-do
-	local dragging, startPos, startInput
-	Header.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			dragging = true; startInput = i.Position; startPos = Main.Position
+	topBar.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
 		end
 	end)
-	UIS.InputChanged:Connect(function(i)
-		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-			local d = i.Position - startInput
-			Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput then
+			local delta = input.Position - dragStart
+			mainFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
 		end
-	end)
-	UIS.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
 	end)
 end
 
----------------------------------------------------------------------
--- Keybind (RightShift)
----------------------------------------------------------------------
-cn(UIS.InputBegan, function(i, gp)
-	if gp then return end
-	if i.KeyCode == Enum.KeyCode.RightShift then
-		if Main.Visible then
-			Main.Visible = false; Pill.Visible = true
+local bodyFrame = Instance.new("Frame")
+bodyFrame.Size = UDim2.new(1, -16, 1, -54)
+bodyFrame.Position = UDim2.fromOffset(8, 46)
+bodyFrame.BackgroundTransparency = 1
+bodyFrame.Parent = mainFrame
+
+local navFrame = Instance.new("Frame")
+navFrame.Size = UDim2.new(0, 134, 1, 0)
+navFrame.BorderSizePixel = 0
+navFrame.Parent = bodyFrame
+round(navFrame, 8)
+bindTheme(navFrame, "Panel")
+
+local navLayout = Instance.new("UIListLayout")
+navLayout.Padding = UDim.new(0, 6)
+navLayout.SortOrder = Enum.SortOrder.LayoutOrder
+navLayout.Parent = navFrame
+
+local navPad = Instance.new("UIPadding")
+navPad.PaddingTop = UDim.new(0, 8)
+navPad.PaddingBottom = UDim.new(0, 8)
+navPad.PaddingLeft = UDim.new(0, 8)
+navPad.PaddingRight = UDim.new(0, 8)
+navPad.Parent = navFrame
+
+local contentArea = Instance.new("Frame")
+contentArea.Size = UDim2.new(1, -142, 1, 0)
+contentArea.Position = UDim2.fromOffset(142, 0)
+contentArea.BackgroundTransparency = 1
+contentArea.Parent = bodyFrame
+
+local Pages = {}
+local NavButtons = {}
+local applySavedWaypointOrder = nil
+local rebuildWaypointList = nil
+local resetClearAllButton = nil
+
+local function createPage(name, order)
+	local page = Instance.new("ScrollingFrame")
+	page.Name = name .. "_Page"
+	page.Size = UDim2.new(1, 0, 1, 0)
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 3
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.Visible = false
+	page.Parent = contentArea
+	round(page, 8)
+	bindTheme(page, "Panel")
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 8)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = page
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 8)
+	pad.PaddingBottom = UDim.new(0, 10)
+	pad.PaddingLeft = UDim.new(0, 8)
+	pad.PaddingRight = UDim.new(0, 8)
+	pad.Parent = page
+
+	Pages[name] = page
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.LayoutOrder = order
+	btn.BorderSizePixel = 0
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.Text = name
+	btn.Parent = navFrame
+	round(btn, 7)
+	NavButtons[name] = btn
+
+	return page, btn
+end
+
+local function selectPage(name)
+	for pName, page in pairs(Pages) do
+		page.Visible = (pName == name)
+	end
+
+	if type(resetClearAllButton) == "function" then
+		resetClearAllButton()
+	end
+
+	if name == "Waypoint TP" then
+		if type(applySavedWaypointOrder) == "function" then
+			applySavedWaypointOrder(false)
+		end
+		if type(rebuildWaypointList) == "function" then
+			rebuildWaypointList()
+		end
+		if type(syncSortButtonLabel) == "function" then
+			syncSortButtonLabel()
+		end
+		if type(syncClearAllButton) == "function" then
+			syncClearAllButton()
+		end
+	end
+
+	local pal = getPalette()
+	for bName, btn in pairs(NavButtons) do
+		if bName == name then
+			btn.BackgroundColor3 = pal.Accent
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		else
-			Pill.Visible = false; Main.Visible = true
+			btn.BackgroundColor3 = pal.Card
+			btn.TextColor3 = pal.TextMuted
 		end
 	end
-end)
-
----------------------------------------------------------------------
--- Unload
----------------------------------------------------------------------
-local function Unload()
-	pcall(stopFly)
-	pcall(function() setNoclip(false) end)
-	pcall(function() setFullbright(false) end)
-	pcall(clearESP)
-	for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
-	Conns = {}
-	pcall(function() Gui:Destroy() end)
-	getgenv().AetherHubUnload = nil
 end
-getgenv().AetherHubUnload = Unload
 
----------------------------------------------------------------------
--- Autocarga de config
----------------------------------------------------------------------
-task.spawn(function()
-	local ok, raw = pcall(function() return readfile(CONFIG_PATH) end)
-	if ok and raw then
-		local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
-		if ok2 and type(data) == "table" then
-			for k, v in pairs(data) do
-				if Setters[k] then pcall(Setters[k], v) end
+local movPage, movNavBtn = createPage("Movimiento", 1)
+local tpPage, tpNavBtn = createPage("Waypoint TP", 2)
+local appPage, appNavBtn = createPage("Apariencia", 3)
+local utilPage, utilNavBtn = createPage("Utilidades", 4)
+
+for bName, btn in pairs(NavButtons) do
+	btn.MouseButton1Click:Connect(function()
+		selectPage(bName)
+	end)
+end
+
+--====================================================================
+--  COMPONENTES REUTILIZABLES SINCRONIZADOS (makeToggleRow / makeValueRow)
+--====================================================================
+local function makeToggleRow(parent, order, titleText, getter, setter)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 38)
+	row.LayoutOrder = order
+	row.BorderSizePixel = 0
+	row.Parent = parent
+	round(row, 8)
+	bindTheme(row, "Card")
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -78, 1, 0)
+	lbl.Position = UDim2.fromOffset(12, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = titleText
+	lbl.Parent = row
+	bindTheme(lbl, "TextPrimary")
+
+	local pill = Instance.new("TextButton")
+	pill.Size = UDim2.fromOffset(52, 24)
+	pill.Position = UDim2.new(1, -62, 0.5, -12)
+	pill.BorderSizePixel = 0
+	pill.Font = Enum.Font.GothamBold
+	pill.TextSize = 11
+	pill.Parent = row
+	round(pill, 6)
+
+	local function syncVisual()
+		local active = getter() == true
+		local pal = getPalette()
+		pill.Text = active and "ON" or "OFF"
+		if active then
+			pill.BackgroundColor3 = pal.Accent
+			pill.TextColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			pill.BackgroundColor3 = pal.Track
+			pill.TextColor3 = pal.TextMuted
+		end
+	end
+
+	pill.MouseButton1Click:Connect(function()
+		setter(not (getter() == true))
+		syncVisual()
+		saveConfig()
+	end)
+
+	table.insert(RowVisualSyncCallbacks, syncVisual)
+	syncVisual()
+
+	return row, syncVisual
+end
+
+local function makeValueRow(parent, order, titleText, minVal, maxVal, stepVal, getter, setter)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 38)
+	row.LayoutOrder = order
+	row.BorderSizePixel = 0
+	row.Parent = parent
+	round(row, 8)
+	bindTheme(row, "Card")
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -152, 1, 0)
+	lbl.Position = UDim2.fromOffset(12, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Text = titleText
+	lbl.Parent = row
+	bindTheme(lbl, "TextPrimary")
+
+	local minusBtn = Instance.new("TextButton")
+	minusBtn.Size = UDim2.fromOffset(26, 24)
+	minusBtn.Position = UDim2.new(1, -138, 0.5, -12)
+	minusBtn.BorderSizePixel = 0
+	minusBtn.Font = Enum.Font.GothamBold
+	minusBtn.TextSize = 13
+	minusBtn.Text = "-"
+	minusBtn.Parent = row
+	round(minusBtn, 6)
+	bindTheme(minusBtn, "Panel")
+	bindTheme(minusBtn, "TextPrimary")
+
+	local valBox = Instance.new("TextBox")
+	valBox.Size = UDim2.fromOffset(52, 24)
+	valBox.Position = UDim2.new(1, -108, 0.5, -12)
+	valBox.BorderSizePixel = 0
+	valBox.Font = Enum.Font.GothamBold
+	valBox.TextSize = 11
+	valBox.ClearTextOnFocus = false
+	valBox.Parent = row
+	round(valBox, 6)
+	bindTheme(valBox, "Panel")
+	bindTheme(valBox, "TextPrimary")
+
+	local plusBtn = Instance.new("TextButton")
+	plusBtn.Size = UDim2.fromOffset(26, 24)
+	plusBtn.Position = UDim2.new(1, -52, 0.5, -12)
+	plusBtn.BorderSizePixel = 0
+	plusBtn.Font = Enum.Font.GothamBold
+	plusBtn.TextSize = 13
+	plusBtn.Text = "+"
+	plusBtn.Parent = row
+	round(plusBtn, 6)
+	bindTheme(plusBtn, "Panel")
+	bindTheme(plusBtn, "TextPrimary")
+
+	local function syncVisual()
+		local v = tonumber(getter()) or minVal
+		valBox.Text = tostring(math.round(v * 10) / 10)
+	end
+
+	local function commitNumber(rawNum)
+		local n = tonumber(rawNum)
+		if not n then
+			syncVisual()
+			return
+		end
+		n = math.clamp(math.round(n / stepVal) * stepVal, minVal, maxVal)
+		setter(n)
+		syncVisual()
+		saveConfig()
+	end
+
+	minusBtn.MouseButton1Click:Connect(function()
+		commitNumber((tonumber(getter()) or minVal) - stepVal)
+	end)
+
+	plusBtn.MouseButton1Click:Connect(function()
+		commitNumber((tonumber(getter()) or minVal) + stepVal)
+	end)
+
+	valBox.FocusLost:Connect(function(enterPressed)
+		if enterPressed or true then
+			commitNumber(valBox.Text)
+		end
+	end)
+
+	table.insert(RowVisualSyncCallbacks, syncVisual)
+	syncVisual()
+
+	return row, syncVisual
+end
+
+--====================================================================
+--  PÁGINA 1: MOVIMIENTO
+--====================================================================
+makeToggleRow(movPage, 1, "Velocidad personalizada",
+	function() return Config.WalkSpeedEnabled end,
+	function(v) Config.WalkSpeedEnabled = v end
+)
+
+makeValueRow(movPage, 2, "Velocidad (WalkSpeed)", 8, 250, 2,
+	function() return Config.WalkSpeedValue end,
+	function(v) Config.WalkSpeedValue = v end
+)
+
+makeToggleRow(movPage, 3, "Salto personalizado",
+	function() return Config.JumpPowerEnabled end,
+	function(v) Config.JumpPowerEnabled = v end
+)
+
+makeValueRow(movPage, 4, "Potencia de salto", 10, 300, 5,
+	function() return Config.JumpPowerValue end,
+	function(v) Config.JumpPowerValue = v end
+)
+
+makeToggleRow(movPage, 5, "Noclip",
+	function() return Config.NoclipEnabled end,
+	function(v)
+		Config.NoclipEnabled = v
+		if not v then
+			restoreNoclipParts()
+		end
+	end
+)
+
+makeToggleRow(movPage, 6, "Salto infinito",
+	function() return Config.InfiniteJumpEnabled end,
+	function(v) Config.InfiniteJumpEnabled = v end
+)
+
+--====================================================================
+--  PÁGINA 2: WAYPOINT TP (CREAR, RENOMBRAR, ACTUALIZAR, ORDENAR, BORRAR)
+--====================================================================
+local wpCreateCard = Instance.new("Frame")
+wpCreateCard.Size = UDim2.new(1, 0, 0, 44)
+wpCreateCard.LayoutOrder = 1
+wpCreateCard.BorderSizePixel = 0
+wpCreateCard.Parent = tpPage
+round(wpCreateCard, 8)
+bindTheme(wpCreateCard, "Card")
+
+local wpNameInput = Instance.new("TextBox")
+wpNameInput.Size = UDim2.new(1, -104, 0, 28)
+wpNameInput.Position = UDim2.fromOffset(8, 8)
+wpNameInput.BorderSizePixel = 0
+wpNameInput.Font = Enum.Font.GothamMedium
+wpNameInput.TextSize = 11
+wpNameInput.TextXAlignment = Enum.TextXAlignment.Left
+wpNameInput.PlaceholderText = "Nombre del waypoint (opcional)..."
+wpNameInput.ClearTextOnFocus = false
+wpNameInput.Text = ""
+wpNameInput.Parent = wpCreateCard
+round(wpNameInput, 6)
+bindTheme(wpNameInput, "Panel")
+bindTheme(wpNameInput, "TextPrimary")
+
+local saveWpBtn = Instance.new("TextButton")
+saveWpBtn.Size = UDim2.fromOffset(86, 28)
+saveWpBtn.Position = UDim2.new(1, -94, 0.5, -14)
+saveWpBtn.BorderSizePixel = 0
+saveWpBtn.Font = Enum.Font.GothamBold
+saveWpBtn.TextSize = 11
+saveWpBtn.Text = "Guardar"
+saveWpBtn.Parent = wpCreateCard
+round(saveWpBtn, 6)
+bindTheme(saveWpBtn, "Accent")
+saveWpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+local function clearWaypointInput()
+	if wpNameInput and wpNameInput.Parent then
+		wpNameInput.Text = ""
+		if wpNameInput:IsFocused() then
+			wpNameInput:ReleaseFocus()
+		end
+	end
+end
+
+local function isAutoWaypointName(name)
+	if type(name) ~= "string" then return false end
+	local numStr = name:match("^Punto%s+(%d+)$")
+	if not numStr then return false end
+	local n = tonumber(numStr)
+	return n ~= nil and n >= 1 and math.floor(n) == n
+end
+
+local function nextDefaultWaypointName(ignoreWp)
+	local used = {}
+	if type(Config.Waypoints) == "table" then
+		for _, wp in ipairs(Config.Waypoints) do
+			if type(wp) == "table" and wp ~= ignoreWp and type(wp.Name) == "string" then
+				used[wp.Name:lower()] = true
 			end
 		end
 	end
-end)
 
----------------------------------------------------------------------
--- Pantalla de carga
----------------------------------------------------------------------
-local Splash = new("Frame", {
-	Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 0, ZIndex = 900,
-}, Gui)
-theme(Splash, "BackgroundColor3", "bg")
-
-local SplashBox = new("Frame", {
-	Size = UDim2.new(0, 380, 0, 120), Position = UDim2.new(0.5, -190, 0.5, -60),
-	BackgroundTransparency = 1,
-}, Splash)
-
-local SplashTitle = new("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 40), BackgroundTransparency = 1,
-	Font = Enum.Font.GothamBlack, TextSize = 34, Text = "",
-}, SplashBox)
-theme(SplashTitle, "TextColor", "accent")
-
-local SplashSub = new("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 0, 44), BackgroundTransparency = 1,
-	Font = Enum.Font.Gotham, TextSize = 11, Text = "inicializando módulos", TextTransparency = 0.3,
-}, SplashBox)
-theme(SplashSub, "TextColor", "dim")
-
-local BarBg = new("Frame", {
-	Size = UDim2.new(1, 0, 0, 3), Position = UDim2.new(0, 0, 0, 74), BackgroundTransparency = 0.75,
-}, SplashBox)
-corner(BarBg, 2)
-local BarFill = new("Frame", { Size = UDim2.new(0, 0, 1, 0) }, BarBg)
-corner(BarFill, 2); theme(BarFill, "BackgroundColor3", "accent")
-
-local Word = "AETHER"
-task.spawn(function()
-	for i = 1, #Word do
-		SplashTitle.Text = Word:sub(1, i) .. (i % 2 == 0 and "_" or "")
-		task.wait(0.08)
+	local n = 1
+	while used[("punto " .. tostring(n))] do
+		n += 1
 	end
-	SplashTitle.Text = Word
-end)
+	return "Punto " .. tostring(n)
+end
 
-Tween:Create(BarFill, TweenInfo.new(1.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-	Size = UDim2.new(1, 0, 1, 0),
-}):Play()
-Tween:Create(SplashSub, TweenInfo.new(1.6), { TextTransparency = 0.75 }):Play()
-
-task.delay(1.8, function()
-	Tween:Create(Splash, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
-	for _, d in ipairs(Splash:GetDescendants()) do
-		if d:IsA("TextLabel") then Tween:Create(d, TweenInfo.new(0.3), { TextTransparency = 1 }):Play() end
-		if d:IsA("Frame") then Tween:Create(d, TweenInfo.new(0.3), { BackgroundTransparency = 1 }):Play() end
+local function resolveUniqueWaypointName(desiredName, currentWp)
+	local cleaned = tostring(desiredName or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if cleaned == "" then
+		return nil
 	end
-	task.wait(0.4)
-	Splash:Destroy()
 
-	Main.Visible = true
-	Main.Size = UDim2.new(0, 580, 0, 380)
-	Tween:Create(Main, TweenInfo.new(0.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-		Size = UDim2.new(0, 640, 0, 420),
-	}):Play()
-	SelectTab("Movimiento")
-	notify("Aether", "Listo. RightShift para ocultar.")
+	if currentWp and tostring(currentWp.Name or "") == cleaned then
+		return cleaned
+	end
+
+	local used = {}
+	for _, wp in ipairs(Config.Waypoints) do
+		if type(wp) == "table" and wp ~= currentWp and type(wp.Name) == "string" then
+			used[wp.Name:lower()] = true
+		end
+	end
+
+	if isAutoWaypointName(cleaned) then
+		if not used[cleaned:lower()] then
+			return cleaned
+		end
+		return nextDefaultWaypointName(currentWp)
+	end
+
+	if used[cleaned:lower()] then
+		local suffix = 2
+		while used[(cleaned .. " (" .. tostring(suffix) .. ")"):lower()] do
+			suffix += 1
+		end
+		return cleaned .. " (" .. tostring(suffix) .. ")"
+	end
+
+	return cleaned
+end
+
+local function renumberAutoWaypoints()
+	if type(Config.Waypoints) ~= "table" then return end
+
+	local reservedNames = {}
+	for _, wp in ipairs(Config.Waypoints) do
+		if type(wp) == "table" and type(wp.Name) == "string" and not isAutoWaypointName(wp.Name) then
+			reservedNames[wp.Name:lower()] = true
+		end
+	end
+
+	local nextNum = 1
+	for _, wp in ipairs(Config.Waypoints) do
+		if type(wp) == "table" and isAutoWaypointName(wp.Name) then
+			while reservedNames[("punto " .. tostring(nextNum))] do
+				nextNum += 1
+			end
+			local newName = "Punto " .. tostring(nextNum)
+			wp.Name = newName
+			reservedNames[newName:lower()] = true
+			nextNum += 1
+		end
+	end
+end
+
+applySavedWaypointOrder = function(shouldRebuild)
+	if type(Config.Waypoints) ~= "table" then
+		Config.Waypoints = {}
+		return
+	end
+
+	local ascending = (Config.SortAscending ~= false)
+
+	if #Config.Waypoints > 1 then
+		table.sort(Config.Waypoints, function(a, b)
+			local rawA = tostring((a and a.Name) or "")
+			local rawB = tostring((b and b.Name) or "")
+			local lowA = rawA:lower()
+			local lowB = rawB:lower()
+
+			if lowA ~= lowB then
+				if ascending then
+					return lowA < lowB
+				else
+					return lowA > lowB
+				end
+			end
+
+			if ascending then
+				return rawA < rawB
+			else
+				return rawA > rawB
+			end
+		end)
+	end
+
+	if shouldRebuild and type(rebuildWaypointList) == "function" then
+		rebuildWaypointList()
+	end
+end
+
+local sortWpRow = Instance.new("Frame")
+sortWpRow.Size = UDim2.new(1, 0, 0, 38)
+sortWpRow.LayoutOrder = 2
+sortWpRow.BorderSizePixel = 0
+sortWpRow.Parent = tpPage
+round(sortWpRow, 8)
+bindTheme(sortWpRow, "Card")
+
+local sortWpLbl = Instance.new("TextLabel")
+sortWpLbl.Size = UDim2.new(1, -118, 1, 0)
+sortWpLbl.Position = UDim2.fromOffset(12, 0)
+sortWpLbl.BackgroundTransparency = 1
+sortWpLbl.Font = Enum.Font.GothamMedium
+sortWpLbl.TextSize = 12
+sortWpLbl.TextXAlignment = Enum.TextXAlignment.Left
+sortWpLbl.Text = "Ordenar waypoints"
+sortWpLbl.Parent = sortWpRow
+bindTheme(sortWpLbl, "TextPrimary")
+
+local sortWpBtn = Instance.new("TextButton")
+sortWpBtn.Size = UDim2.fromOffset(92, 24)
+sortWpBtn.Position = UDim2.new(1, -102, 0.5, -12)
+sortWpBtn.BorderSizePixel = 0
+sortWpBtn.Font = Enum.Font.GothamBold
+sortWpBtn.TextSize = 11
+sortWpBtn.Text = "Ordenar A-Z"
+sortWpBtn.Parent = sortWpRow
+round(sortWpBtn, 6)
+bindTheme(sortWpBtn, "Panel")
+bindTheme(sortWpBtn, "TextPrimary")
+
+local function hasEnoughWaypointsToSort()
+	return type(Config.Waypoints) == "table" and #Config.Waypoints >= 2
+end
+
+syncSortButtonLabel = function()
+	if not sortWpBtn or not sortWpBtn.Parent then return end
+
+	local pal = getPalette()
+	local canSort = hasEnoughWaypointsToSort()
+
+	sortWpBtn.Text = (Config.SortAscending ~= false) and "Ordenar A-Z" or "Ordenar Z-A"
+	sortWpBtn.Active = canSort
+	sortWpBtn.AutoButtonColor = false
+	sortWpBtn.BackgroundColor3 = pal.Panel
+	sortWpBtn.TextColor3 = canSort and pal.TextPrimary or pal.TextMuted
+end
+
+sortWpBtn.MouseButton1Click:Connect(function()
+	if not hasEnoughWaypointsToSort() then
+		syncSortButtonLabel()
+		return
+	end
+
+	local currentMode = (Config.SortAscending ~= false)
+	Config.SortAscending = not currentMode
+	applySavedWaypointOrder(false)
+	syncSortButtonLabel()
+	saveConfig()
+	if type(rebuildWaypointList) == "function" then
+		rebuildWaypointList()
+	end
 end)
+
+local clearAllWpRow = Instance.new("Frame")
+clearAllWpRow.Size = UDim2.new(1, 0, 0, 38)
+clearAllWpRow.LayoutOrder = 3
+clearAllWpRow.BorderSizePixel = 0
+clearAllWpRow.Parent = tpPage
+round(clearAllWpRow, 8)
+bindTheme(clearAllWpRow, "Card")
+
+local clearAllWpLbl = Instance.new("TextLabel")
+clearAllWpLbl.Size = UDim2.new(1, -176, 1, 0)
+clearAllWpLbl.Position = UDim2.fromOffset(12, 0)
+clearAllWpLbl.BackgroundTransparency = 1
+clearAllWpLbl.Font = Enum.Font.GothamMedium
+clearAllWpLbl.TextSize = 12
+clearAllWpLbl.TextXAlignment = Enum.TextXAlignment.Left
+clearAllWpLbl.TextTruncate = Enum.TextTruncate.AtEnd
+clearAllWpLbl.Text = "Vaciar waypoints"
+clearAllWpLbl.Parent = clearAllWpRow
+bindTheme(clearAllWpLbl, "TextPrimary")
+
+local wpCountLbl = Instance.new("TextLabel")
+wpCountLbl.Size = UDim2.fromOffset(46, 24)
+wpCountLbl.Position = UDim2.new(1, -164, 0.5, -12)
+wpCountLbl.BackgroundTransparency = 1
+wpCountLbl.Font = Enum.Font.GothamBold
+wpCountLbl.TextSize = 11
+wpCountLbl.TextXAlignment = Enum.TextXAlignment.Right
+wpCountLbl.Text = "(0)"
+wpCountLbl.Parent = clearAllWpRow
+bindTheme(wpCountLbl, "TextMuted")
+
+local clearAllWpBtn = Instance.new("TextButton")
+clearAllWpBtn.Size = UDim2.fromOffset(102, 24)
+clearAllWpBtn.Position = UDim2.new(1, -112, 0.5, -12)
+clearAllWpBtn.BorderSizePixel = 0
+clearAllWpBtn.Font = Enum.Font.GothamBold
+clearAllWpBtn.TextSize = 11
+clearAllWpBtn.Text = "Borrar todo"
+clearAllWpBtn.Parent = clearAllWpRow
+round(clearAllWpBtn, 6)
+bindTheme(clearAllWpBtn, "Panel")
+bindTheme(clearAllWpBtn, "TextMuted")
+
+local confirmClearAll = false
+local clearConfirmToken = 0
+
+local function getWaypointCount()
+	if type(Config.Waypoints) ~= "table" then
+		return 0
+	end
+	return #Config.Waypoints
+end
+
+local function hasSavedWaypoints()
+	return getWaypointCount() > 0
+end
+
+syncClearAllButton = function()
+	local total = getWaypointCount()
+
+	if wpCountLbl and wpCountLbl.Parent then
+		wpCountLbl.Text = "(" .. tostring(total) .. ")"
+	end
+
+	if not clearAllWpBtn or not clearAllWpBtn.Parent then return end
+
+	local pal = getPalette()
+	local canClear = total > 0
+
+	if not canClear then
+		confirmClearAll = false
+		clearConfirmToken += 1
+		clearAllWpBtn.Text = "Borrar todo"
+		clearAllWpBtn.Active = false
+		clearAllWpBtn.AutoButtonColor = false
+		clearAllWpBtn.BackgroundColor3 = pal.Panel
+		clearAllWpBtn.TextColor3 = pal.TextMuted
+		return
+	end
+
+	clearAllWpBtn.Active = true
+	clearAllWpBtn.AutoButtonColor = false
+
+	if confirmClearAll then
+		clearAllWpBtn.Text = "¿Confirmar?"
+		clearAllWpBtn.BackgroundColor3 = pal.Accent
+		clearAllWpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	else
+		clearAllWpBtn.Text = "Borrar todo"
+		clearAllWpBtn.BackgroundColor3 = pal.Panel
+		clearAllWpBtn.TextColor3 = pal.TextPrimary
+	end
+end
+
+resetClearAllButton = function()
+	confirmClearAll = false
+	clearConfirmToken += 1
+	syncClearAllButton()
+end
+
+local lastUpdatedWaypoint = nil
+
+clearAllWpBtn.MouseButton1Click:Connect(function()
+	if not hasSavedWaypoints() then
+		resetClearAllButton()
+		return
+	end
+
+	if not confirmClearAll then
+		confirmClearAll = true
+		clearConfirmToken += 1
+		local currentToken = clearConfirmToken
+		syncClearAllButton()
+
+		task.delay(3, function()
+			if clearConfirmToken == currentToken and confirmClearAll then
+				resetClearAllButton()
+			end
+		end)
+		return
+	end
+
+	Config.Waypoints = {}
+	lastUpdatedWaypoint = nil
+	resetClearAllButton()
+	clearWaypointInput()
+	applySavedWaypointOrder(false)
+	saveConfig()
+
+	if type(rebuildWaypointList) == "function" then
+		rebuildWaypointList()
+	end
+	syncSortButtonLabel()
+	syncClearAllButton()
+end)
+
+local wpListHolder = Instance.new("Frame")
+wpListHolder.Name = "WaypointListHolder"
+wpListHolder.Size = UDim2.new(1, 0, 0, 0)
+wpListHolder.AutomaticSize = Enum.AutomaticSize.Y
+wpListHolder.LayoutOrder = 4
+wpListHolder.BackgroundTransparency = 1
+wpListHolder.Parent = tpPage
+
+local wpListLayout = Instance.new("UIListLayout")
+wpListLayout.Padding = UDim.new(0, 6)
+wpListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+wpListLayout.Parent = wpListHolder
+
+local function findWaypointIndex(targetWp)
+	for i, entry in ipairs(Config.Waypoints) do
+		if entry == targetWp then
+			return i
+		end
+	end
+	return nil
+end
+
+local function flashUpdatedButton(btn)
+	if not btn or not btn.Parent then return end
+	local originalText = btn.Text
+	btn.Text = "Listo"
+
+	task.delay(1.1, function()
+		if btn and btn.Parent and btn.Text == "Listo" then
+			btn.Text = originalText
+		end
+	end)
+end
+
+rebuildWaypointList = function()
+	if not wpListHolder or not wpListHolder.Parent then return end
+
+	for _, child in ipairs(wpListHolder:GetChildren()) do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+
+	if type(Config.Waypoints) ~= "table" or #Config.Waypoints == 0 then
+		local emptyCard = Instance.new("Frame")
+		emptyCard.Size = UDim2.new(1, 0, 0, 38)
+		emptyCard.BorderSizePixel = 0
+		emptyCard.Parent = wpListHolder
+		round(emptyCard, 8)
+		bindTheme(emptyCard, "Card")
+
+		local emptyLbl = Instance.new("TextLabel")
+		emptyLbl.Size = UDim2.new(1, -20, 1, 0)
+		emptyLbl.Position = UDim2.fromOffset(10, 0)
+		emptyLbl.BackgroundTransparency = 1
+		emptyLbl.Font = Enum.Font.Gotham
+		emptyLbl.TextSize = 11
+		emptyLbl.TextXAlignment = Enum.TextXAlignment.Left
+		emptyLbl.Text = "Sin waypoints guardados todavía."
+		emptyLbl.Parent = emptyCard
+		bindTheme(emptyLbl, "TextMuted")
+
+		syncSortButtonLabel()
+		syncClearAllButton()
+		return
+	end
+
+	for idx, wp in ipairs(Config.Waypoints) do
+		local itemRow = Instance.new("Frame")
+		itemRow.Size = UDim2.new(1, 0, 0, 48)
+		itemRow.LayoutOrder = idx
+		itemRow.BorderSizePixel = 0
+		itemRow.Parent = wpListHolder
+		round(itemRow, 8)
+		bindTheme(itemRow, "Card")
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Size = UDim2.new(1, -258, 0, 18)
+		nameLbl.Position = UDim2.fromOffset(10, 5)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Font = Enum.Font.GothamBold
+		nameLbl.TextSize = 12
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+		nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
+		nameLbl.Text = tostring(wp.Name or ("Punto " .. idx))
+		nameLbl.Parent = itemRow
+		bindTheme(nameLbl, "TextPrimary")
+
+		local coordsLbl = Instance.new("TextLabel")
+		coordsLbl.Size = UDim2.new(1, -258, 0, 16)
+		coordsLbl.Position = UDim2.fromOffset(10, 24)
+		coordsLbl.BackgroundTransparency = 1
+		coordsLbl.Font = Enum.Font.Gotham
+		coordsLbl.TextSize = 10
+		coordsLbl.TextXAlignment = Enum.TextXAlignment.Left
+		coordsLbl.Text = string.format("%.1f, %.1f, %.1f", wp.X, wp.Y, wp.Z)
+		coordsLbl.Parent = itemRow
+		bindTheme(coordsLbl, "TextMuted")
+
+		local renameBox = Instance.new("TextBox")
+		renameBox.Size = UDim2.new(1, -130, 0, 26)
+		renameBox.Position = UDim2.fromOffset(8, 11)
+		renameBox.BorderSizePixel = 0
+		renameBox.Font = Enum.Font.GothamMedium
+		renameBox.TextSize = 11
+		renameBox.TextXAlignment = Enum.TextXAlignment.Left
+		renameBox.PlaceholderText = "Nuevo nombre..."
+		renameBox.ClearTextOnFocus = false
+		renameBox.Visible = false
+		renameBox.ZIndex = 3
+		renameBox.Parent = itemRow
+		round(renameBox, 6)
+		bindTheme(renameBox, "Panel")
+		bindTheme(renameBox, "TextPrimary")
+
+		local confirmRenameBtn = Instance.new("TextButton")
+		confirmRenameBtn.Size = UDim2.fromOffset(52, 26)
+		confirmRenameBtn.Position = UDim2.new(1, -116, 0.5, -13)
+		confirmRenameBtn.BorderSizePixel = 0
+		confirmRenameBtn.Font = Enum.Font.GothamBold
+		confirmRenameBtn.TextSize = 11
+		confirmRenameBtn.Text = "OK"
+		confirmRenameBtn.Visible = false
+		confirmRenameBtn.ZIndex = 3
+		confirmRenameBtn.Parent = itemRow
+		round(confirmRenameBtn, 6)
+		bindTheme(confirmRenameBtn, "Accent")
+		confirmRenameBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+		local cancelRenameBtn = Instance.new("TextButton")
+		cancelRenameBtn.Size = UDim2.fromOffset(52, 26)
+		cancelRenameBtn.Position = UDim2.new(1, -60, 0.5, -13)
+		cancelRenameBtn.BorderSizePixel = 0
+		cancelRenameBtn.Font = Enum.Font.GothamBold
+		cancelRenameBtn.TextSize = 11
+		cancelRenameBtn.Text = "Salir"
+		cancelRenameBtn.Visible = false
+		cancelRenameBtn.ZIndex = 3
+		cancelRenameBtn.Parent = itemRow
+		round(cancelRenameBtn, 6)
+		bindTheme(cancelRenameBtn, "Panel")
+		bindTheme(cancelRenameBtn, "TextMuted")
+
+		local tpBtn = Instance.new("TextButton")
+		tpBtn.Size = UDim2.fromOffset(38, 26)
+		tpBtn.Position = UDim2.new(1, -248, 0.5, -13)
+		tpBtn.BorderSizePixel = 0
+		tpBtn.Font = Enum.Font.GothamBold
+		tpBtn.TextSize = 11
+		tpBtn.Text = "TP"
+		tpBtn.Parent = itemRow
+		round(tpBtn, 6)
+		bindTheme(tpBtn, "Accent")
+		tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+		local renBtn = Instance.new("TextButton")
+		renBtn.Size = UDim2.fromOffset(66, 26)
+		renBtn.Position = UDim2.new(1, -206, 0.5, -13)
+		renBtn.BorderSizePixel = 0
+		renBtn.Font = Enum.Font.GothamBold
+		renBtn.TextSize = 10
+		renBtn.Text = "Renombrar"
+		renBtn.Parent = itemRow
+		round(renBtn, 6)
+		bindTheme(renBtn, "Panel")
+		bindTheme(renBtn, "TextPrimary")
+
+		local updBtn = Instance.new("TextButton")
+		updBtn.Size = UDim2.fromOffset(66, 26)
+		updBtn.Position = UDim2.new(1, -136, 0.5, -13)
+		updBtn.BorderSizePixel = 0
+		updBtn.Font = Enum.Font.GothamBold
+		updBtn.TextSize = 10
+		updBtn.Text = "Actualizar"
+		updBtn.Parent = itemRow
+		round(updBtn, 6)
+		bindTheme(updBtn, "Panel")
+		bindTheme(updBtn, "TextPrimary")
+
+		local delBtn = Instance.new("TextButton")
+		delBtn.Size = UDim2.fromOffset(54, 26)
+		delBtn.Position = UDim2.new(1, -64, 0.5, -13)
+		delBtn.BorderSizePixel = 0
+		delBtn.Font = Enum.Font.GothamBold
+		delBtn.TextSize = 11
+		delBtn.Text = "Borrar"
+		delBtn.Parent = itemRow
+		round(delBtn, 6)
+		bindTheme(delBtn, "Panel")
+		bindTheme(delBtn, "TextMuted")
+
+		if lastUpdatedWaypoint == wp then
+			lastUpdatedWaypoint = nil
+			task.defer(function()
+				flashUpdatedButton(updBtn)
+			end)
+		end
+
+		local function setRenamingMode(active)
+			nameLbl.Visible = not active
+			coordsLbl.Visible = not active
+			tpBtn.Visible = not active
+			renBtn.Visible = not active
+			updBtn.Visible = not active
+			delBtn.Visible = not active
+
+			renameBox.Visible = active
+			confirmRenameBtn.Visible = active
+			cancelRenameBtn.Visible = active
+
+			if active then
+				local realIdx = findWaypointIndex(wp) or idx
+				local currentWp = Config.Waypoints[realIdx] or wp
+				renameBox.Text = tostring(currentWp.Name or "")
+				renameBox:CaptureFocus()
+			end
+		end
+
+		local function commitRename()
+			local realIdx = findWaypointIndex(wp) or idx
+			local target = Config.Waypoints[realIdx] or wp
+
+			local resolvedName = resolveUniqueWaypointName(renameBox.Text, target)
+			if resolvedName and target then
+				target.Name = resolvedName
+				renumberAutoWaypoints()
+				applySavedWaypointOrder(false)
+				saveConfig()
+				rebuildWaypointList()
+				syncSortButtonLabel()
+				syncClearAllButton()
+			else
+				setRenamingMode(false)
+			end
+		end
+
+		tpBtn.MouseButton1Click:Connect(function()
+			local realIdx = findWaypointIndex(wp) or idx
+			teleportToPoint(Config.Waypoints[realIdx] or wp)
+		end)
+
+		renBtn.MouseButton1Click:Connect(function()
+			setRenamingMode(true)
+		end)
+
+		confirmRenameBtn.MouseButton1Click:Connect(function()
+			commitRename()
+		end)
+
+		cancelRenameBtn.MouseButton1Click:Connect(function()
+			setRenamingMode(false)
+		end)
+
+		renameBox.FocusLost:Connect(function(enterPressed)
+			if enterPressed then
+				commitRename()
+			end
+		end)
+
+		updBtn.MouseButton1Click:Connect(function()
+			local hrp = getHRP()
+			if not hrp then return end
+
+			local realIdx = findWaypointIndex(wp) or idx
+			local target = Config.Waypoints[realIdx] or wp
+			if not target then return end
+
+			target.X = math.round(hrp.Position.X * 10) / 10
+			target.Y = math.round(hrp.Position.Y * 10) / 10
+			target.Z = math.round(hrp.Position.Z * 10) / 10
+
+			lastUpdatedWaypoint = target
+			applySavedWaypointOrder(false)
+			saveConfig()
+			rebuildWaypointList()
+			syncSortButtonLabel()
+			syncClearAllButton()
+		end)
+
+		delBtn.MouseButton1Click:Connect(function()
+			local removeIndex = findWaypointIndex(wp) or (Config.Waypoints[idx] and idx or nil)
+			if removeIndex then
+				table.remove(Config.Waypoints, removeIndex)
+				renumberAutoWaypoints()
+				applySavedWaypointOrder(false)
+				saveConfig()
+				rebuildWaypointList()
+				syncSortButtonLabel()
+				syncClearAllButton()
+			end
+		end)
+	end
+
+	syncSortButtonLabel()
+	syncClearAllButton()
+end
+
+local isSavingWaypoint = false
+
+local function createWaypointFromInput()
+	if isSavingWaypoint then return end
+	isSavingWaypoint = true
+
+	local hrp = getHRP()
+	if not hrp then
+		isSavingWaypoint = false
+		return
+	end
+
+	if type(Config.Waypoints) ~= "table" then
+		Config.Waypoints = {}
+	end
+
+	local rawName = wpNameInput.Text:gsub("^%s+", ""):gsub("%s+$", "")
+	local finalName
+	if rawName == "" then
+		finalName = nextDefaultWaypointName()
+	else
+		finalName = resolveUniqueWaypointName(rawName, nil) or nextDefaultWaypointName()
+	end
+
+	table.insert(Config.Waypoints, {
+		Name = finalName,
+		X = math.round(hrp.Position.X * 10) / 10,
+		Y = math.round(hrp.Position.Y * 10) / 10,
+		Z = math.round(hrp.Position.Z * 10) / 10
+	})
+
+	resetClearAllButton()
+	applySavedWaypointOrder(false)
+	clearWaypointInput()
+	saveConfig()
+	rebuildWaypointList()
+	syncSortButtonLabel()
+	syncClearAllButton()
+
+	task.defer(function()
+		isSavingWaypoint = false
+	end)
+end
+
+saveWpBtn.MouseButton1Click:Connect(function()
+	createWaypointFromInput()
+end)
+
+wpNameInput.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		createWaypointFromInput()
+	end
+end)
+
+--====================================================================
+--  PÁGINA 3: APARIENCIA (SELECTORES DUALES SV + HUE + HEX + PRESETS)
+--====================================================================
+local refreshAppearancePickers = nil
+
+local function rgbToHex(c)
+	return string.format("#%02X%02X%02X",
+		math.clamp(math.floor(c.R * 255 + 0.5), 0, 255),
+		math.clamp(math.floor(c.G * 255 + 0.5), 0, 255),
+		math.clamp(math.floor(c.B * 255 + 0.5), 0, 255)
+	)
+end
+
+local function hexToRgb(str)
+	if type(str) ~= "string" then return nil end
+	local clean = str:gsub("^%s*#", ""):gsub("%s*$", "")
+	if #clean ~= 6 or clean:match("[^0-9A-Fa-f]") then return nil end
+	local r = tonumber(clean:sub(1, 2), 16)
+	local g = tonumber(clean:sub(3, 4), 16)
+	local b = tonumber(clean:sub(5, 6), 16)
+	if not r or not g or not b then return nil end
+	return Color3.fromRGB(r, g, b)
+end
+
+local function createColorPickerCard(order, titleText, defaultColorTbl, getterTbl, setterTbl, presets)
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, 174)
+	card.LayoutOrder = order
+	card.BorderSizePixel = 0
+	card.Parent = appPage
+	round(card, 8)
+	bindTheme(card, "Card")
+
+	local header = Instance.new("TextLabel")
+	header.Size = UDim2.new(1, -135, 0, 20)
+	header.Position = UDim2.fromOffset(10, 8)
+	header.BackgroundTransparency = 1
+	header.Font = Enum.Font.GothamBold
+	header.TextSize = 12
+	header.TextXAlignment = Enum.TextXAlignment.Left
+	header.Text = titleText
+	header.Parent = card
+	bindTheme(header, "TextPrimary")
+
+	local resetBtn = Instance.new("TextButton")
+	resetBtn.Size = UDim2.fromOffset(72, 20)
+	resetBtn.Position = UDim2.new(1, -132, 0, 8)
+	resetBtn.BorderSizePixel = 0
+	resetBtn.Font = Enum.Font.GothamBold
+	resetBtn.TextSize = 10
+	resetBtn.Text = "Restablecer"
+	resetBtn.Parent = card
+	round(resetBtn, 5)
+	bindTheme(resetBtn, "Panel")
+	bindTheme(resetBtn, "TextMuted")
+
+	local hexBox = Instance.new("TextBox")
+	hexBox.Size = UDim2.fromOffset(54, 20)
+	hexBox.Position = UDim2.new(1, -56, 0, 8)
+	hexBox.BorderSizePixel = 0
+	hexBox.Font = Enum.Font.GothamBold
+	hexBox.TextSize = 10
+	hexBox.ClearTextOnFocus = false
+	hexBox.Text = "#000000"
+	hexBox.Parent = card
+	round(hexBox, 5)
+	bindTheme(hexBox, "Panel")
+	bindTheme(hexBox, "TextPrimary")
+
+	local svBox = Instance.new("Frame")
+	svBox.Size = UDim2.fromOffset(180, 96)
+	svBox.Position = UDim2.fromOffset(10, 34)
+	svBox.BorderSizePixel = 0
+	svBox.Parent = card
+	round(svBox, 6)
+
+	local svHueLayer = Instance.new("Frame")
+	svHueLayer.Size = UDim2.new(1, 0, 1, 0)
+	svHueLayer.BorderSizePixel = 0
+	svHueLayer.Parent = svBox
+	round(svHueLayer, 6)
+
+	local satGrad = Instance.new("UIGradient")
+	satGrad.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.new(1, 1, 1))
+	satGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(1, 1)
+	})
+	satGrad.Parent = svHueLayer
+
+	local valLayer = Instance.new("Frame")
+	valLayer.Size = UDim2.new(1, 0, 1, 0)
+	valLayer.BorderSizePixel = 0
+	valLayer.BackgroundColor3 = Color3.new(0, 0, 0)
+	valLayer.Parent = svBox
+	round(valLayer, 6)
+
+	local valGrad = Instance.new("UIGradient")
+	valGrad.Rotation = 90
+	valGrad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(1, 0)
+	})
+	valGrad.Parent = valLayer
+
+	local svCursor = Instance.new("Frame")
+	svCursor.Size = UDim2.fromOffset(10, 10)
+	svCursor.AnchorPoint = Vector2.new(0.5, 0.5)
+	svCursor.BackgroundColor3 = Color3.new(1, 1, 1)
+	svCursor.BorderSizePixel = 0
+	svCursor.ZIndex = 4
+	svCursor.Parent = svBox
+	round(svCursor, 5)
+
+	local hueBar = Instance.new("Frame")
+	hueBar.Size = UDim2.fromOffset(18, 96)
+	hueBar.Position = UDim2.fromOffset(198, 34)
+	hueBar.BorderSizePixel = 0
+	hueBar.Parent = card
+	round(hueBar, 6)
+
+	local hueGrad = Instance.new("UIGradient")
+	hueGrad.Rotation = 90
+	hueGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
+		ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+		ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
+		ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
+		ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
+		ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+		ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0))
+	})
+	hueGrad.Parent = hueBar
+
+	local hueCursor = Instance.new("Frame")
+	hueCursor.Size = UDim2.new(1, 2, 0, 4)
+	hueCursor.Position = UDim2.new(0, -1, 0, 0)
+	hueCursor.BackgroundColor3 = Color3.new(1, 1, 1)
+	hueCursor.BorderSizePixel = 0
+	hueCursor.ZIndex = 4
+	hueCursor.Parent = hueBar
+	round(hueCursor, 2)
+
+	local presetsHolder = Instance.new("Frame")
+	presetsHolder.Size = UDim2.new(1, -228, 0, 96)
+	presetsHolder.Position = UDim2.fromOffset(224, 34)
+	presetsHolder.BackgroundTransparency = 1
+	presetsHolder.Parent = card
+
+	local presetGrid = Instance.new("UIGridLayout")
+	presetGrid.CellSize = UDim2.fromOffset(26, 26)
+	presetGrid.CellPadding = UDim2.fromOffset(6, 6)
+	presetGrid.SortOrder = Enum.SortOrder.LayoutOrder
+	presetGrid.Parent = presetsHolder
+
+	local h, s, v = 0.6, 0.6, 0.8
+
+	local function syncFromConfig()
+		local c = rgbFromTable(getterTbl())
+		local ch, cs, cv = Color3.toHSV(c)
+		if cs > 0.01 then
+			h = ch
+		end
+		s = cs
+		v = cv
+
+		svHueLayer.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+		svCursor.Position = UDim2.new(math.clamp(s, 0, 1), 0, math.clamp(1 - v, 0, 1), 0)
+		hueCursor.Position = UDim2.new(0, -1, math.clamp(h, 0, 1), -2)
+		hexBox.Text = rgbToHex(c)
+	end
+
+	local function commitHSV(persist)
+		local finalCol = Color3.fromHSV(
+			math.clamp(h, 0, 1),
+			math.clamp(s, 0, 1),
+			math.clamp(v, 0, 1)
+		)
+		setterTbl({
+			R = math.clamp(math.floor(finalCol.R * 255 + 0.5), 0, 255),
+			G = math.clamp(math.floor(finalCol.G * 255 + 0.5), 0, 255),
+			B = math.clamp(math.floor(finalCol.B * 255 + 0.5), 0, 255)
+		})
+		svHueLayer.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+		svCursor.Position = UDim2.new(math.clamp(s, 0, 1), 0, math.clamp(1 - v, 0, 1), 0)
+		hueCursor.Position = UDim2.new(0, -1, math.clamp(h, 0, 1), -2)
+		hexBox.Text = rgbToHex(finalCol)
+		applyTheme()
+		if persist then
+			saveConfig()
+		end
+	end
+
+	for i, pCol in ipairs(presets) do
+		local pBtn = Instance.new("TextButton")
+		pBtn.LayoutOrder = i
+		pBtn.Text = ""
+		pBtn.BorderSizePixel = 0
+		pBtn.BackgroundColor3 = pCol
+		pBtn.Parent = presetsHolder
+		round(pBtn, 6)
+
+		pBtn.MouseButton1Click:Connect(function()
+			local ph, ps, pv = Color3.toHSV(pCol)
+			if ps > 0.01 then h = ph end
+			s = ps
+			v = pv
+			commitHSV(true)
+		end)
+	end
+
+	local draggingSV = false
+	local draggingHue = false
+
+	local function updateSVFromPos(pos)
+		local relX = math.clamp((pos.X - svBox.AbsolutePosition.X) / math.max(svBox.AbsoluteSize.X, 1), 0, 1)
+		local relY = math.clamp((pos.Y - svBox.AbsolutePosition.Y) / math.max(svBox.AbsoluteSize.Y, 1), 0, 1)
+		s = relX
+		v = 1 - relY
+		commitHSV(false)
+	end
+
+	local function updateHueFromPos(pos)
+		local relY = math.clamp((pos.Y - hueBar.AbsolutePosition.Y) / math.max(hueBar.AbsoluteSize.Y, 1), 0, 1)
+		h = relY
+		commitHSV(false)
+	end
+
+	svBox.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			draggingSV = true
+			updateSVFromPos(input.Position)
+		end
+	end)
+
+	hueBar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			draggingHue = true
+			updateHueFromPos(input.Position)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			if draggingSV then
+				updateSVFromPos(input.Position)
+			elseif draggingHue then
+				updateHueFromPos(input.Position)
+			end
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if draggingSV then
+				draggingSV = false
+				commitHSV(true)
+			elseif draggingHue then
+				draggingHue = false
+				commitHSV(true)
+			end
+		end
+	end)
+
+	hexBox.FocusLost:Connect(function()
+		local parsed = hexToRgb(hexBox.Text)
+		if parsed then
+			local ph, ps, pv = Color3.toHSV(parsed)
+			if ps > 0.01 then h = ph end
+			s = ps
+			v = pv
+			commitHSV(true)
+		else
+			syncFromConfig()
+		end
+	end)
+
+	resetBtn.MouseButton1Click:Connect(function()
+		setterTbl(cloneColorTable(defaultColorTbl))
+		syncFromConfig()
+		applyTheme()
+		saveConfig()
+	end)
+
+	syncFromConfig()
+	return syncFromConfig
+end
+
+local syncAccentPicker = createColorPickerCard(
+	1,
+	"Color de acento",
+	DefaultConfig.AccentColor,
+	function() return Config.AccentColor end,
+	function(v) Config.AccentColor = v end,
+	{
+		Color3.fromRGB(78, 124, 214),
+		Color3.fromRGB(62, 168, 134),
+		Color3.fromRGB(142, 104, 214),
+		Color3.fromRGB(204, 132, 68),
+		Color3.fromRGB(196, 82, 96),
+		Color3.fromRGB(112, 132, 158)
+	}
+)
+
+local syncPanelPicker = createColorPickerCard(
+	2,
+	"Fondo del panel",
+	DefaultConfig.PanelColor,
+	function() return Config.PanelColor end,
+	function(v) Config.PanelColor = v end,
+	{
+		Color3.fromRGB(22, 24, 29),
+		Color3.fromRGB(28, 30, 36),
+		Color3.fromRGB(18, 22, 28),
+		Color3.fromRGB(34, 32, 30),
+		Color3.fromRGB(238, 240, 244),
+		Color3.fromRGB(224, 228, 234)
+	}
+)
+
+refreshAppearancePickers = function()
+	pcall(syncAccentPicker)
+	pcall(syncPanelPicker)
+end
+
+--====================================================================
+--  PÁGINA 4: UTILIDADES (RESETEO GLOBAL SINCRONIZADO)
+--====================================================================
+local function resetAllConfig()
+	Config = createFreshConfig()
+	lastUpdatedWaypoint = nil
+	clearWaypointInput()
+	restoreNoclipParts()
+
+	local hum = getHumanoid()
+	if hum then
+		applyMovementToHumanoid(hum)
+	end
+
+	applySavedWaypointOrder(false)
+	saveConfig()
+	applyTheme()
+	refreshAppearancePickers()
+	rebuildWaypointList()
+	syncSortButtonLabel()
+	syncClearAllButton()
+end
+
+local resetRow = Instance.new("Frame")
+resetRow.Size = UDim2.new(1, 0, 0, 44)
+resetRow.LayoutOrder = 1
+resetRow.BorderSizePixel = 0
+resetRow.Parent = utilPage
+round(resetRow, 8)
+bindTheme(resetRow, "Card")
+
+local resetLbl = Instance.new("TextLabel")
+resetLbl.Size = UDim2.new(1, -138, 1, 0)
+resetLbl.Position = UDim2.fromOffset(12, 0)
+resetLbl.BackgroundTransparency = 1
+resetLbl.Font = Enum.Font.GothamMedium
+resetLbl.TextSize = 12
+resetLbl.TextXAlignment = Enum.TextXAlignment.Left
+resetLbl.Text = "Restablecer toda la configuración"
+resetLbl.Parent = resetRow
+bindTheme(resetLbl, "TextPrimary")
+
+local resetAllBtn = Instance.new("TextButton")
+resetAllBtn.Size = UDim2.fromOffset(114, 26)
+resetAllBtn.Position = UDim2.new(1, -124, 0.5, -13)
+resetAllBtn.BorderSizePixel = 0
+resetAllBtn.Font = Enum.Font.GothamBold
+resetAllBtn.TextSize = 11
+resetAllBtn.Text = "Restablecer todo"
+resetAllBtn.Parent = resetRow
+round(resetAllBtn, 6)
+bindTheme(resetAllBtn, "Accent")
+resetAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+resetAllBtn.MouseButton1Click:Connect(function()
+	resetAllConfig()
+end)
+
+--====================================================================
+--  INICIALIZACIÓN FINAL Y SINCRONIZACIÓN
+--====================================================================
+applySavedWaypointOrder(false)
+applyTheme()
+refreshAppearancePickers()
+rebuildWaypointList()
+syncSortButtonLabel()
+syncClearAllButton()
+selectPage("Movimiento")
